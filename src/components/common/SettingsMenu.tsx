@@ -8,6 +8,11 @@ const rowStyle: React.CSSProperties = {
   gap: 12, padding: '8px 12px', fontSize: 12, color: '#e1e4e8',
 };
 
+const numInput: React.CSSProperties = {
+  width: 64, padding: '3px 6px', fontSize: 12, background: '#1a1f2e',
+  border: '1px solid #2a2f3e', borderRadius: 0, color: '#e1e4e8', outline: 'none', textAlign: 'right',
+};
+
 const swatchStyle: React.CSSProperties = {
   width: 36, height: 22, padding: 0, border: '1px solid #2a2f3e',
   background: 'transparent', cursor: 'pointer',
@@ -27,6 +32,9 @@ export function SettingsMenu() {
   const setShowOptionsLink = useThemeStore(s => s.setShowOptionsLink);
   const setupFees = useSettingsStore(s => s.setupFees);
   const setSetupFees = useSettingsStore(s => s.setSetupFees);
+  const chaseTimeoutSec = useSettingsStore(s => s.chaseTimeoutSec);
+  const chaseMaxAdversePct = useSettingsStore(s => s.chaseMaxAdversePct);
+  const setChase = useSettingsStore(s => s.setChase);
   const replayActive = useReplayStore(s => s.active);
   const replaySetup = useReplayStore(s => s.showSetup);
   const setReplaySetup = useReplayStore(s => s.setShowSetup);
@@ -101,6 +109,30 @@ export function SettingsMenu() {
               checked={setupFees}
               onChange={e => setSetupFees(e.target.checked)}
               style={{ cursor: 'pointer' }}
+            />
+          </label>
+
+          <div style={{ padding: '10px 12px 6px', fontSize: 10, fontWeight: 700, color: '#8a8f98', letterSpacing: 0.5, borderTop: '1px solid #1a1f2e', marginTop: 4 }}>
+            CHASE CLOSE
+          </div>
+          <label style={rowStyle} title="A chase close that has not filled by then cancels its limit and market closes the rest">
+            Market close after (s)
+            <input
+              data-testid="chase-timeout"
+              type="number" min={1} step={1}
+              defaultValue={chaseTimeoutSec}
+              onChange={e => setChase({ chaseTimeoutSec: parseFloat(e.target.value) })}
+              style={numInput}
+            />
+          </label>
+          <label style={rowStyle} title="Also market close once the mid has moved this far against the position since the chase started">
+            ...or price against (%)
+            <input
+              data-testid="chase-adverse"
+              type="number" min={0.001} step={0.01}
+              defaultValue={chaseMaxAdversePct}
+              onChange={e => setChase({ chaseMaxAdversePct: parseFloat(e.target.value) })}
+              style={numInput}
             />
           </label>
 

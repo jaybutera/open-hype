@@ -1,3 +1,4 @@
+import { ChaseButton } from './ChaseButton.tsx';
 import { useState } from 'react';
 import { useSettingsStore } from '../../store/useSettingsStore.ts';
 import { useAccountStore } from '../../store/useAccountStore.ts';
@@ -222,6 +223,7 @@ export function PositionTable({ engine }: Props) {
                         </div>
                       </td>
                       <td style={{ textAlign: 'right', padding: '8px 16px' }}>
+                        <ChaseButton mode="paper" coin={pos.coin} engine={engine} />{' '}
                         <button
                           className="btn-danger"
                           onClick={() => handleMarketClose(pos.coin)}
