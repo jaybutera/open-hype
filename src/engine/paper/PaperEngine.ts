@@ -1,7 +1,7 @@
 import Decimal from 'decimal.js';
 import type { OrderRequest, PlaceOrderResult, Side } from '../../types/order.ts';
 import { DEFAULT_LEVERAGE, MAINTENANCE_MARGIN_RATE, MAKER_FEE_RATE, TAKER_FEE_RATE } from '../../config/constants.ts';
-import { matchOrders, matchTriggersByCandle, matchDwell, limitTouched, dwellKey, type PaperOrder, type FillResult } from './matching.ts';
+import { matchOrders, matchTriggersByCandle, matchDwell, limitTouched, dwellKey, limitTriggersHit, type PaperOrder, type FillResult } from './matching.ts';
 import { applyFill, computeUnrealizedPnl, computeLiquidationPrice, type PaperPosition } from './positions.ts';
 import { calculateFee, hip3Rates, type DexFee } from './pnl.ts';
 import { createLedgerEntry, fillDir, withFillDirs, createOptionLedgerEntry, resetLedgerIds, type LedgerEntry } from './ledger.ts';
@@ -241,10 +241,12 @@ export class PaperEngine {
       pos.unrealizedPnl = computeUnrealizedPnl(pos, mid);
     }
 
+    const activated = this.activateLimitTriggers(coin, mid, mid, mid);
+
     // Try to fill orders for this coin
     const coinOrders = this.openOrders.filter(o => o.coin === coin);
     if (coinOrders.length === 0) {
-      if (pos) this.emitUpdate();
+      if (pos || activated) this.emitUpdate();
       return;
     }
 
@@ -255,7 +257,7 @@ export class PaperEngine {
       if (!filled.has(f.order.id)) fillResults.push(f);
     }
     if (fillResults.length === 0) {
-      if (pos) this.emitUpdate();
+      if (pos || activated) this.emitUpdate();
       return;
     }
 
@@ -264,6 +266,31 @@ export class PaperEngine {
     }
 
     this.emitUpdate();
+  }
+
+  /**
+   * Maker TPs whose trigger was reached become resting reduce-only limits at the TP.
+   * One already through the market fills at once as taker at `mid`, as the exchange would cross it;
+   * on a candle whose wick went past the limit it fills there as maker. Returns whether any changed.
+   */
+  private activateLimitTriggers(coin: string, high: Decimal, low: Decimal, mid?: Decimal, candleOpenTime?: number): boolean {
+    const coinOrders = this.openOrders.filter(o => o.coin === coin);
+    const hit = limitTriggersHit(coinOrders, high, low, this.openOrders, candleOpenTime);
+    for (const o of hit) {
+      o.type = 'limit';
+      o.reduceOnly = true;
+      o.triggerPx = undefined;
+      o.parentOid = undefined;
+      o.timestamp = this.now();
+      if (mid) {
+        const crossed = o.side === 'sell' ? mid.gte(o.price) : mid.lte(o.price);
+        if (crossed) this.executeFill({ order: o, fillPrice: mid, fillSize: o.size, isMaker: false });
+      } else {
+        const through = o.side === 'sell' ? high.gt(o.price) : low.lt(o.price);
+        if (through) this.executeFill({ order: o, fillPrice: o.price, fillSize: o.size, isMaker: true });
+      }
+    }
+    return hit.length > 0;
   }
 
   /**
@@ -302,15 +329,17 @@ export class PaperEngine {
    * high/low to catch wicks that the mid price might miss.
    */
   onCandleUpdate(coin: string, high: string, low: string, openTime?: number): void {
-    const coinOrders = this.openOrders.filter(
-      o => o.coin === coin && o.type === 'trigger',
-    );
-    if (coinOrders.length === 0) return;
+    if (!this.openOrders.some(o => o.coin === coin && o.type === 'trigger')) return;
 
     const h = new Decimal(high);
     const l = new Decimal(low);
+    const activated = this.activateLimitTriggers(coin, h, l, undefined, openTime);
+    const coinOrders = this.openOrders.filter(o => o.coin === coin && o.type === 'trigger');
     const fillResults = matchTriggersByCandle(coinOrders, h, l, this.openOrders, openTime);
-    if (fillResults.length === 0) return;
+    if (fillResults.length === 0) {
+      if (activated) this.emitUpdate();
+      return;
+    }
 
     for (const fill of fillResults) {
       this.executeFill(fill);

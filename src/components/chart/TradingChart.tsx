@@ -1,3 +1,4 @@
+import { tpTriggerPx } from '../../services/tpOrder.ts';
 import { useEffect, useMemo, useRef, useCallback, useState } from 'react';
 import { createChart, type IChartApi, type ISeriesApi, type CandlestickData, type HistogramData, type Time, type IPriceLine, LineStyle } from 'lightweight-charts';
 import { useMarketStore, type PaneId } from '../../store/useMarketStore.ts';
@@ -817,8 +818,12 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
     const children = paperOrders.filter(o => o.parentOid === orderId);
     engine.cancelOrder(orderId);
 
-    const isLimit = ord.type === 'limit';
-    const orderType: import('../../types/order.ts').OrderType = isLimit
+    // A maker TP (still a trigger, or already resting as its limit) moves by its TP price and stays a maker TP.
+    const makerTp = ord.tpsl === 'tp' && ord.isMarket === false;
+    const isLimit = ord.type === 'limit' && !makerTp;
+    const orderType: import('../../types/order.ts').OrderType = makerTp
+      ? { trigger: { isMarket: false, triggerPx: String(tpTriggerPx(newPrice, ord.side)), tpsl: 'tp' } }
+      : isLimit
       ? { limit: { tif: 'Gtc' as const } }
       : {
           trigger: {
@@ -831,7 +836,7 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
     const placed = engine.placeOrder({
       coin: ord.coin,
       side: ord.side,
-      price: isLimit ? newPrice.toFixed(2) : ord.price.toString(),
+      price: isLimit ? newPrice.toFixed(2) : makerTp ? String(+newPrice.toPrecision(10)) : ord.price.toString(),
       size: ord.size.toString(),
       reduceOnly: ord.reduceOnly,
       orderType,

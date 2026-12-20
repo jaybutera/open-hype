@@ -27,7 +27,7 @@ export function LiveOrderConfirm({ order, busy, onConfirm, onCancel }: Props) {
       </div>
       <div style={{ color: '#8a8f98' }}>
         ≈ ${summary.notional.toFixed(2)}{leverage ? ` · ${leverage}x` : ''}
-        {wires.length > 1 && ` · with ${wires.slice(1).map(w => ('trigger' in w.t ? `${w.t.trigger.tpsl.toUpperCase()} ${w.t.trigger.triggerPx}` : '')).join(', ')}`}
+        {wires.length > 1 && ` · with ${wires.slice(1).map(w => ('trigger' in w.t ? `${w.t.trigger.tpsl.toUpperCase()} ${w.t.trigger.isMarket ? w.t.trigger.triggerPx : `${w.p} limit`}` : '')).join(', ')}`}
       </div>
       <details style={{ color: '#555' }}>
         <summary style={{ cursor: 'pointer' }}>Payload</summary>

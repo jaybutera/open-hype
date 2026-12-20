@@ -6,6 +6,7 @@
  * same stores the rest of the UI reads, so orders and positions show up on the
  * chart and in the tables like ones placed by hand.
  */
+import { tpOrderType, liveExitPx, paperExitPx } from '../tpOrder.ts';
 import { useSettingsStore } from '../../store/useSettingsStore.ts';
 import { useMarketStore } from '../../store/useMarketStore.ts';
 import { useWalletStore } from '../../store/useWalletStore.ts';
@@ -49,7 +50,7 @@ function ordersOn(coin: string, mode: 'paper' | 'live'): Target[] {
   if (mode === 'live') {
     return useLiveAccountStore.getState().openOrders.filter(o => o.coin === coin).map(o => {
       const tpsl = o.isTrigger ? liveTpsl(o.orderType) : undefined;
-      const price = parseFloat(o.isTrigger ? o.triggerPx : o.limitPx);
+      const price = parseFloat(liveExitPx(o));
       return {
         oid: o.oid, side: o.side, price, reduceOnly: o.reduceOnly, tpsl,
         label: `#${o.oid} ${o.side} ${o.sz} ${o.orderType} @ ${price}`,
@@ -57,7 +58,7 @@ function ordersOn(coin: string, mode: 'paper' | 'live'): Target[] {
     });
   }
   return useAccountStore.getState().paperOrders.filter(o => o.coin === coin).map(o => {
-    const price = (o.type === 'trigger' && o.triggerPx ? o.triggerPx : o.price).toNumber();
+    const price = paperExitPx(o).toNumber();
     return {
       oid: o.id, side: o.side, price, reduceOnly: o.reduceOnly, tpsl: o.type === 'trigger' ? o.tpsl : undefined,
       label: `#${o.id} ${o.side} ${o.size.toString()} ${o.type === 'trigger' ? `${o.tpsl ?? 'trigger'}` : 'limit'} @ ${price}`,
@@ -238,7 +239,7 @@ async function paperOrder(a: OrderAction): Promise<TradeResult> {
     if (trig === undefined) continue;
     const r = engine.placeOrder({
       coin: a.coin, side: closeSide, price: String(trig), size, reduceOnly: false,
-      orderType: { trigger: { isMarket: true, triggerPx: String(trig), tpsl } },
+      orderType: tpsl === 'tp' ? tpOrderType(trig, closeSide) : { trigger: { isMarket: true, triggerPx: String(trig), tpsl } },
       parentOid: String(r1.oid),
     });
     parts.push(r.success ? `${tpsl.toUpperCase()} #${r.oid}` : `${tpsl.toUpperCase()} failed: ${r.error}`);
@@ -254,7 +255,7 @@ function paperTpsl(a: TpSlAction): TradeResult {
   const szi = positionSize(a.coin, 'paper');
   const r = engine.placeOrder({
     coin: a.coin, side: szi > 0 ? 'sell' : 'buy', price: String(a.price), size: String(Math.abs(szi)), reduceOnly: true,
-    orderType: { trigger: { isMarket: true, triggerPx: String(a.price), tpsl: a.tpsl } },
+    orderType: a.tpsl === 'tp' ? tpOrderType(a.price, szi > 0 ? 'sell' : 'buy') : { trigger: { isMarket: true, triggerPx: String(a.price), tpsl: a.tpsl } },
   });
   return r.success ? { ok: true, message: `${a.tpsl.toUpperCase()} #${r.oid} at ${a.price}` } : { ok: false, message: r.error ?? 'Order failed' };
 }

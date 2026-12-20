@@ -1,3 +1,4 @@
+import { tpOrderType } from '../../services/tpOrder.ts';
 import { useState, useEffect, useRef } from 'react';
 import { useMarketStore } from '../../store/useMarketStore.ts';
 import { useSettingsStore } from '../../store/useSettingsStore.ts';
@@ -230,7 +231,7 @@ export function OrderPanel({ engine }: Props) {
         price: tp.price.toFixed(2),
         size: legSizes[i].toString(),
         reduceOnly: false,
-        orderType: { trigger: { isMarket: true, triggerPx: tp.price.toFixed(2), tpsl: 'tp' } },
+        orderType: tpOrderType(tp.price.toFixed(2), closeSide),
         parentOid: entryOid,
       });
       if (!r.success) errors.push(`${setup.tps.length > 1 ? `TP${i + 1}` : 'TP'}: ${r.error}`);
@@ -341,7 +342,7 @@ export function OrderPanel({ engine }: Props) {
         price: tpPrice,
         size: assetSize,
         reduceOnly: true,
-        orderType: { trigger: { isMarket: true, triggerPx: tpPrice, tpsl: 'tp' } },
+        orderType: tpOrderType(tpPrice, tpSide),
       });
     }
 

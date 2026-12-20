@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Wallet, TypedDataEncoder, recoverAddress, Signature } from 'ethers';
 import { useMarketStore } from '../../../store/useMarketStore.ts';
 import { useWalletStore } from '../../../store/useWalletStore.ts';
+import { useSettingsStore } from '../../../store/useSettingsStore.ts';
 import { useLiveAccountStore } from '../../../store/useLiveAccountStore.ts';
 import { actionHash } from '../signing.ts';
 import {
@@ -36,6 +37,7 @@ beforeEach(() => {
   useLiveAccountStore.getState().reset();
   useWalletStore.getState().disconnect();
   useWalletStore.getState().connectApiKey(agent.privateKey, master);
+  useSettingsStore.setState({ makerTp: false, tpLeadPct: 0.02 });
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -61,6 +63,20 @@ describe('prepareOrder builds valid exchange wires', () => {
       { a: 0, b: false, p: '56700', s: '0.001', r: true, t: { trigger: { isMarket: true, triggerPx: '63000', tpsl: 'tp' } } },
       { a: 0, b: false, p: '52200', s: '0.001', r: true, t: { trigger: { isMarket: true, triggerPx: '58000', tpsl: 'sl' } } },
     ]);
+  });
+
+  it('maker TP: limit trigger 0.02% before the TP with its limit at the TP; SL stays market', async () => {
+    useSettingsStore.setState({ makerTp: true });
+    const p = await prepareOrder({ coin: 'BTC', side: 'buy', size: '0.001', kind: 'limit', price: 60000, tp: 63000, sl: 58000 });
+    expect(p.wires.slice(1)).toEqual([
+      { a: 0, b: false, p: '63000', s: '0.001', r: true, t: { trigger: { isMarket: false, triggerPx: '62987', tpsl: 'tp' } } },
+      { a: 0, b: false, p: '52200', s: '0.001', r: true, t: { trigger: { isMarket: true, triggerPx: '58000', tpsl: 'sl' } } },
+    ]);
+    // A short's TP triggers above it; a lead under one tick still leaves a tick.
+    useSettingsStore.setState({ tpLeadPct: 0.0001 });
+    const s = await prepareOrder({ coin: 'BTC', side: 'sell', size: '0.001', kind: 'limit', price: 60000, tp: 57000 });
+    expect(s.wires[1].t).toEqual({ trigger: { isMarket: false, triggerPx: '57001', tpsl: 'tp' } });
+    expect(s.wires[1].p).toBe('57000');
   });
 
   it('HIP-3 asset ids come from perpDexs', async () => {

@@ -1,3 +1,4 @@
+import { tpOrderType, paperExitPx } from '../../services/tpOrder.ts';
 import { ChaseButton } from './ChaseButton.tsx';
 import { useState } from 'react';
 import { useSettingsStore } from '../../store/useSettingsStore.ts';
@@ -37,7 +38,7 @@ function TpSlInput({ position, engine, allMids }: {
       price: tp,
       size,
       reduceOnly: true,
-      orderType: { trigger: { isMarket: true, triggerPx: tp, tpsl: 'tp' } },
+      orderType: tpOrderType(tp, closeSide),
     });
     setTp('');
   };
@@ -199,7 +200,7 @@ export function PositionTable({ engine }: Props) {
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                           {tpOrder && (
                             <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11 }}>
-                              <span style={{ color: 'var(--up)' }}>TP ${(tpOrder.triggerPx ?? tpOrder.price).toFixed(1)}</span>
+                              <span style={{ color: 'var(--up)' }}>TP ${paperExitPx(tpOrder).toFixed(1)}</span>
                               <button
                                 className="btn-inline"
                                 onClick={() => engine.cancelOrder(tpOrder.id)}
@@ -285,7 +286,7 @@ export function PositionTable({ engine }: Props) {
                       {ord.tpsl ? ord.tpsl.toUpperCase() : ord.type.toUpperCase()}
                     </td>
                     <td style={{ textAlign: 'right', padding: '8px' }}>
-                      ${(ord.triggerPx ?? ord.price).toFixed(2)}
+                      ${paperExitPx(ord).toFixed(2)}
                     </td>
                     <td style={{ textAlign: 'right', padding: '8px' }}>{ord.size.toString()}</td>
                     <td style={{ textAlign: 'right', padding: '8px 16px' }}>

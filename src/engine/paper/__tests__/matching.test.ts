@@ -127,7 +127,7 @@ describe('matchOrders', () => {
     expect(fills[0].isMaker).toBe(false);
   });
 
-  it('fills trigger at limit price when isMarket=false', () => {
+  it('leaves limit triggers to the engine, which rests them as limits', () => {
     const order = makeOrder({
       type: 'trigger',
       side: 'sell',
@@ -136,10 +136,7 @@ describe('matchOrders', () => {
       isMarket: false,
       price: new Decimal('47500'),
     });
-    const fills = matchOrders([order], new Decimal('47000'));
-    expect(fills).toHaveLength(1);
-    expect(fills[0].fillPrice.toString()).toBe('47500'); // limit price
-    expect(fills[0].isMaker).toBe(true);
+    expect(matchOrders([order], new Decimal('47000'))).toHaveLength(0);
   });
 
   it('returns empty for no matches', () => {

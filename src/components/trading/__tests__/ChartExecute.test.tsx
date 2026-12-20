@@ -49,7 +49,7 @@ beforeEach(() => {
   localStorage.clear();
   useMarketStore.setState({ meta: META as unknown as Meta, xyzMeta: XYZ_META as unknown as Meta, allMids: { BTC: '60000' } });
   useTradeSetupStore.setState({ activeSetups: [SETUP], pendingSetup: null, executeRequest: null });
-  useSettingsStore.setState({ riskUsdc: '10', leverage: 3, side: 'buy', sizeUsdc: '120' });
+  useSettingsStore.setState({ riskUsdc: '10', leverage: 3, side: 'buy', sizeUsdc: '120', makerTp: false });
   scrolled = [];
   Element.prototype.scrollIntoView = function (this: Element) { scrolled.push(this); } as any;
 });
@@ -101,6 +101,18 @@ describe('chart trade box Execute', () => {
     expect(sl).toMatchObject({ size: '0.1' });
     expect(sl.orderType.trigger).toMatchObject({ tpsl: 'sl' });
     expect(useTradeSetupStore.getState().executeOutcome?.message).toBe('Setup executed — 4 orders placed');
+  });
+
+  it('paper with maker TP: the TP leg is a limit trigger 0.02% before the TP, limit at the TP; SL stays market', () => {
+    useSettingsStore.setState({ mode: 'paper', makerTp: true, tpLeadPct: 0.02 });
+    const placeOrder = vi.fn().mockReturnValue({ success: true, oid: 'p1' });
+    const engine = { getAvailableBalance: () => '100000', setLeverage: vi.fn(), placeOrder, onPriceUpdate: () => {} } as unknown as PaperEngine;
+    render(<OrderPanel engine={engine} />);
+    act(() => useTradeSetupStore.getState().requestExecute(SETUP.id));
+    const [, tp, sl] = placeOrder.mock.calls.map(c => c[0]);
+    expect(tp.price).toBe('59300.00');
+    expect(tp.orderType.trigger).toEqual({ isMarket: false, triggerPx: String(59300 - 59300 * 0.0002), tpsl: 'tp' });
+    expect(sl.orderType.trigger).toMatchObject({ isMarket: true, tpsl: 'sl' });
   });
 
   it('live: a setup with several TPs is refused before anything is sent', async () => {
