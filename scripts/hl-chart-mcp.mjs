@@ -94,7 +94,7 @@ const TOOLS = [
       "Read exactly what is on the user's trading chart right now (the active pane of the Hyperliquid frontend).",
       'Returns JSON: asset, interval, mode (paper/live), replay flag, mid price, the candles in the visible range,',
       "the user's position and open orders for this asset (each order has an `oid` for propose_cancel / replaceOid, and `tpsl` on TP/SL triggers),",
-      "drawn fibs, the horizontal `lines` the user drew (exact price, optional label), and the user's drawn trade setups.",
+      "drawn fibs, the horizontal `lines` the user drew (exact price, optional label), the point-to-point `trendLines` they drew (p1 at t1 to p2 at t2, UTC ms), and the user's drawn trade setups.",
       '`trading` says whether live trading is enabled (status "ready") and which account orders go to.',
       '`proposals` lists recent trade proposals and their status.',
       'Candles are compact rows; the `columns` key names each field: [t_ms, "YYYY-MM-DD HH:MM ET", open, high, low, close, volume].',

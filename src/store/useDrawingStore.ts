@@ -22,34 +22,46 @@ export interface FibDrawing {
   createdAt: number;
 }
 
+/** A line between two points. Times are UTC ms, like FibDrawing. */
+export type TrendDrawing = FibDrawing;
+
+type TwoPoints = { p1: number; p2: number; t1: number; t2: number };
+
 interface DrawingStore {
   lines: HLineDrawing[];
   fibs: FibDrawing[];
+  trends: TrendDrawing[];
   addLine: (asset: string, price: number, text?: string) => HLineDrawing;
   moveLine: (id: string, price: number) => void;
   setLineText: (id: string, text: string) => void;
   removeLine: (id: string) => void;
-  addFib: (asset: string, fib: { p1: number; p2: number; t1: number; t2: number }) => FibDrawing;
+  addFib: (asset: string, fib: TwoPoints) => FibDrawing;
   removeFib: (id: string) => void;
-  /** Remove every line and fib drawn on `asset`. */
+  addTrend: (asset: string, points: TwoPoints) => TrendDrawing;
+  moveTrend: (id: string, points: TwoPoints) => void;
+  removeTrend: (id: string) => void;
+  /** Remove every line, fib and trend line drawn on `asset`. */
   clearAsset: (asset: string) => void;
 }
 
 const KEY = 'hl-drawings';
 
-interface Saved { lines?: HLineDrawing[]; fibs?: FibDrawing[] }
+interface Saved { lines?: HLineDrawing[]; fibs?: FibDrawing[]; trends?: TrendDrawing[] }
 
 function load(): Required<Saved> {
   try {
     const raw = localStorage.getItem(KEY);
-    if (!raw) return { lines: [], fibs: [] };
+    if (!raw) return { lines: [], fibs: [], trends: [] };
     const parsed = JSON.parse(raw) as Saved;
     return {
       lines: Array.isArray(parsed.lines) ? parsed.lines.filter(l => l && typeof l.price === 'number' && typeof l.asset === 'string') : [],
       fibs: Array.isArray(parsed.fibs) ? parsed.fibs.filter(f => f && typeof f.p1 === 'number' && typeof f.asset === 'string') : [],
+      trends: Array.isArray(parsed.trends)
+        ? parsed.trends.filter(t => t && typeof t.asset === 'string' && [t.p1, t.p2, t.t1, t.t2].every(Number.isFinite))
+        : [],
     };
   } catch {
-    return { lines: [], fibs: [] };
+    return { lines: [], fibs: [], trends: [] };
   }
 }
 
@@ -60,7 +72,7 @@ function save(data: Required<Saved>) {
 export const useDrawingStore = create<DrawingStore>((set, get) => {
   const initial = load();
   const commit = (next: Partial<Required<Saved>>) => {
-    const merged = { lines: next.lines ?? get().lines, fibs: next.fibs ?? get().fibs };
+    const merged = { lines: next.lines ?? get().lines, fibs: next.fibs ?? get().fibs, trends: next.trends ?? get().trends };
     set(merged);
     save(merged);
   };
@@ -68,6 +80,7 @@ export const useDrawingStore = create<DrawingStore>((set, get) => {
   return {
     lines: initial.lines,
     fibs: initial.fibs,
+    trends: initial.trends,
 
     addLine: (asset, price, text) => {
       const line: HLineDrawing = { id: newId(), asset, price, createdAt: Date.now(), ...(text ? { text } : {}) };
@@ -102,10 +115,25 @@ export const useDrawingStore = create<DrawingStore>((set, get) => {
       commit({ fibs: get().fibs.filter(f => f.id !== id) });
     },
 
+    addTrend: (asset, points) => {
+      const t: TrendDrawing = { id: newId(), asset, ...points, createdAt: Date.now() };
+      commit({ trends: [...get().trends, t] });
+      return t;
+    },
+
+    moveTrend: (id, points) => {
+      commit({ trends: get().trends.map(t => (t.id === id ? { ...t, ...points } : t)) });
+    },
+
+    removeTrend: (id) => {
+      commit({ trends: get().trends.filter(t => t.id !== id) });
+    },
+
     clearAsset: (asset) => {
       commit({
         lines: get().lines.filter(l => l.asset !== asset),
         fibs: get().fibs.filter(f => f.asset !== asset),
+        trends: get().trends.filter(t => t.asset !== asset),
       });
     },
   };

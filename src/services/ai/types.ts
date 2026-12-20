@@ -64,6 +64,9 @@ export interface SnapshotFib {
   t2: number;
 }
 
+/** A line between two points the user drew; same shape as a fib. */
+export type SnapshotTrendLine = SnapshotFib;
+
 /** A horizontal level the user drew (Draw toolbox or ctrl+click). */
 export interface SnapshotLine {
   id: string;
@@ -109,6 +112,8 @@ export interface ChartSnapshot {
   fibs: SnapshotFib[];
   /** Horizontal lines the user drew on this asset. */
   lines: SnapshotLine[];
+  /** Point-to-point lines the user drew on this asset. */
+  trendLines?: SnapshotTrendLine[];
   overlays: Array<{ id: string; name: string; enabled: boolean }>;
   /** GEXBot levels for the asset's options (xyz:SP500 -> SPX etc.); null when the asset has none or nothing has loaded. */
   gex?: GexSummary | null;

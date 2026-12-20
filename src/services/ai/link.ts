@@ -25,7 +25,7 @@ import { NETWORK } from '../hl/network.ts';
 import type { PaperEngine } from '../../engine/paper/PaperEngine.ts';
 import type { TradeProposal } from './trades.ts';
 import type { Alert } from './alerts.ts';
-import type { ChartSnapshot, OverlaySet, SnapshotCandle, SnapshotFib, SnapshotLine, SnapshotOrder, SnapshotPosition } from './types.ts';
+import type { ChartSnapshot, OverlaySet, SnapshotCandle, SnapshotFib, SnapshotLine, SnapshotOrder, SnapshotPosition, SnapshotTrendLine } from './types.ts';
 
 /** What the active chart pane contributes to a snapshot. */
 export interface PaneView {
@@ -36,6 +36,7 @@ export interface PaneView {
   candles: SnapshotCandle[];
   fibs: SnapshotFib[];
   lines: SnapshotLine[];
+  trendLines: SnapshotTrendLine[];
 }
 
 export type SnapshotProvider = () => PaneView | null;
@@ -177,6 +178,7 @@ export function buildSnapshot(): ChartSnapshot {
       : null,
     fibs: view?.fibs ?? [],
     lines: view?.lines ?? [],
+    trendLines: view?.trendLines ?? [],
     overlays: sets.map(s => ({ id: s.id, name: s.name, enabled: enabledIds.includes(s.id) })),
     gex: (() => {
       const g = useGexStore.getState();

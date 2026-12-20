@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useReplayStore } from '../../store/useReplayStore.ts';
+import { useSettingsStore } from '../../store/useSettingsStore.ts';
 import { useThemeStore, DEFAULT_UP, DEFAULT_DOWN, DEFAULT_CHART_BG } from '../../store/useThemeStore.ts';
 
 const rowStyle: React.CSSProperties = {
@@ -24,6 +25,8 @@ export function SettingsMenu() {
   const resetColors = useThemeStore(s => s.resetColors);
   const showOptionsLink = useThemeStore(s => s.showOptionsLink);
   const setShowOptionsLink = useThemeStore(s => s.setShowOptionsLink);
+  const setupFees = useSettingsStore(s => s.setupFees);
+  const setSetupFees = useSettingsStore(s => s.setSetupFees);
   const replayActive = useReplayStore(s => s.active);
   const replaySetup = useReplayStore(s => s.showSetup);
   const setReplaySetup = useReplayStore(s => s.setShowSetup);
@@ -81,6 +84,22 @@ export function SettingsMenu() {
               type="checkbox"
               checked={showOptionsLink}
               onChange={e => setShowOptionsLink(e.target.checked)}
+              style={{ cursor: 'pointer' }}
+            />
+          </label>
+
+          <div style={{ padding: '10px 12px 6px', fontSize: 10, fontWeight: 700, color: '#8a8f98', letterSpacing: 0.5, borderTop: '1px solid #1a1f2e', marginTop: 4 }}>
+            TRADE SETUPS
+          </div>
+          <label
+            style={{ ...rowStyle, cursor: 'pointer' }}
+            title="Size, P&L and R:R of Set Up Long / Short include the entry and exit fees, so a stop-out costs the Risk amount with fees"
+          >
+            Include fees in R
+            <input
+              type="checkbox"
+              checked={setupFees}
+              onChange={e => setSetupFees(e.target.checked)}
               style={{ cursor: 'pointer' }}
             />
           </label>

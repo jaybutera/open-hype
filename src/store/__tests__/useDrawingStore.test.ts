@@ -4,7 +4,7 @@ import { useDrawingStore } from '../useDrawingStore.ts';
 
 beforeEach(() => {
   localStorage.clear();
-  useDrawingStore.setState({ lines: [], fibs: [] });
+  useDrawingStore.setState({ lines: [], fibs: [], trends: [] });
 });
 
 describe('useDrawingStore', () => {
@@ -37,6 +37,18 @@ describe('useDrawingStore', () => {
     const { lines, fibs } = useDrawingStore.getState();
     expect(lines.map(l => l.asset)).toEqual(['ETH']);
     expect(fibs.map(f => f.asset)).toEqual(['ETH']);
+  });
+
+  it('adds, moves, removes and clears point-to-point lines, persisting each step', () => {
+    const s = useDrawingStore.getState();
+    const t = s.addTrend('BTC', { p1: 1, p2: 2, t1: 1000, t2: 2000 });
+    s.addTrend('ETH', { p1: 1, p2: 2, t1: 1000, t2: 2000 });
+    s.moveTrend(t.id, { p1: 1, p2: 5, t1: 1000, t2: 9000 });
+    expect(JSON.parse(localStorage.getItem('hl-drawings')!).trends[0]).toMatchObject({ id: t.id, asset: 'BTC', p2: 5, t2: 9000 });
+    s.clearAsset('BTC');
+    expect(useDrawingStore.getState().trends.map(x => x.asset)).toEqual(['ETH']);
+    s.removeTrend(useDrawingStore.getState().trends[0].id);
+    expect(useDrawingStore.getState().trends).toEqual([]);
   });
 
   it('drops malformed saved entries on load', async () => {

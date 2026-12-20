@@ -10,6 +10,7 @@ import type {
   SeriesType,
 } from 'lightweight-charts';
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
+import { barTimes, timeToX } from './barCoords.ts';
 
 export interface FibRetracement {
   id: string;
@@ -24,6 +25,12 @@ const LINE_COLOR = 'rgba(255, 255, 255, 0.35)';
 const LABEL_COLOR = 'rgba(255, 255, 255, 0.5)';
 const LINE_DASH = [4, 4];
 const CLOSE_SIZE = 14;
+/** Narrowest a fib draws, so two points on the same bar still show. */
+const MIN_W = 60;
+/** Room the level labels and the × need right of the lines. */
+const LABEL_ROOM = 56;
+/** Id of the fib being drawn, which has no × yet. */
+export const FIB_PREVIEW_ID = '__preview';
 
 interface Rect { x: number; y: number; w: number; h: number }
 
@@ -33,6 +40,7 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
   private _requestUpdate: (() => void) | null = null;
   private _paneViews: [FibPaneView];
   private _fibs: FibRetracement[] = [];
+  private _preview: FibRetracement | null = null;
   /** Where the last draw put each fib's × (keyed by fib id), in media px. */
   _closeRects = new Map<string, Rect>();
 
@@ -42,10 +50,17 @@ export class FibPrimitive implements ISeriesPrimitive<Time> {
 
   get series() { return this._series; }
   get chart() { return this._chart; }
-  get fibs() { return this._fibs; }
+  get fibs() { return this._preview ? [...this._fibs, this._preview] : this._fibs; }
 
   setFibs(fibs: FibRetracement[]) {
     this._fibs = fibs;
+    this._requestUpdate?.();
+  }
+
+  /** The fib being drawn, from its first point to the cursor; null when none is. */
+  setPreview(points: Omit<FibRetracement, 'id'> | null) {
+    if (!points && !this._preview) return;
+    this._preview = points && { id: FIB_PREVIEW_ID, ...points };
     this._requestUpdate?.();
   }
 
@@ -122,12 +137,13 @@ class FibRenderer implements ISeriesPrimitivePaneRenderer {
 
   draw(target: CanvasRenderingTarget2D): void {
     const { series, chart, fibs } = this._primitive;
+    // Cleared first: the × of a fib just removed must not stay clickable.
+    this._primitive._closeRects.clear();
     if (!series || !chart || fibs.length === 0) return;
 
-    const ts = chart.timeScale();
-    this._primitive._closeRects.clear();
+    const times = barTimes(series);
 
-    target.useMediaCoordinateSpace(({ context: ctx }) => {
+    target.useMediaCoordinateSpace(({ context: ctx, mediaSize }) => {
       ctx.save();
       ctx.font = '10px monospace';
       ctx.textBaseline = 'middle';
@@ -137,15 +153,17 @@ class FibRenderer implements ISeriesPrimitivePaneRenderer {
         // so a low-to-high draw retraces down from the high and a high-to-low draw
         // retraces up from the low.
         const range = fib.p1 - fib.p2;
-        if (range === 0) continue;
+        const x1 = timeToX(chart, times, fib.t1);
+        const x2 = timeToX(chart, times, fib.t2);
+        if (x1 === null || x2 === null) continue;
+        const left = Math.min(x1, x2);
+        const right = Math.max(x1, x2, left + MIN_W);
 
-        const x1 = ts.timeToCoordinate(fib.t1 as Time);
-        const x2 = ts.timeToCoordinate(fib.t2 as Time);
-        if (x1 === null && x2 === null) continue;
-        const left = Math.min(x1 ?? x2!, x2 ?? x1!);
-        const right = Math.max(x1 ?? x2!, x2 ?? x1!);
+        // A fib running to the price axis keeps its labels and × inside the pane.
+        const edge = mediaSize.width - LABEL_ROOM;
+        const labelX = (right > edge && left < mediaSize.width ? edge : right) + 4;
 
-        for (const level of FIB_LEVELS) {
+        for (const level of range === 0 ? [0] : FIB_LEVELS) {
           const price = fib.p2 + level * range;
           const y = series.priceToCoordinate(price);
           if (y === null) continue;
@@ -158,19 +176,19 @@ class FibRenderer implements ISeriesPrimitivePaneRenderer {
           ctx.lineTo(right, y);
           ctx.stroke();
 
-          // Label on right end
+          // Label on right end, above the line where it overlaps it
           const label = `${level}`;
           ctx.fillStyle = LABEL_COLOR;
           ctx.textAlign = 'left';
-          ctx.fillText(label, right + 4, y - 1);
+          ctx.fillText(label, labelX, labelX < right ? y - 7 : y - 1);
 
           // × after the top level's label deletes the fib
-          if (level === 0) {
+          if (level === 0 && fib.id !== FIB_PREVIEW_ID) {
             const labelW = ctx.measureText(label).width;
-            const r: Rect = { x: right + 4 + labelW + 4, y: y - CLOSE_SIZE / 2, w: CLOSE_SIZE, h: CLOSE_SIZE };
+            const r: Rect = { x: labelX + labelW + 4, y: (labelX < right ? y - 7 : y) - CLOSE_SIZE / 2, w: CLOSE_SIZE, h: CLOSE_SIZE };
             ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
             ctx.textAlign = 'center';
-            ctx.fillText('×', r.x + r.w / 2, y);
+            ctx.fillText('×', r.x + r.w / 2, r.y + r.h / 2);
             ctx.textAlign = 'left';
             this._primitive._closeRects.set(fib.id, r);
           }

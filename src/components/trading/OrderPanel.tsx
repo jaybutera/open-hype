@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useMarketStore } from '../../store/useMarketStore.ts';
 import { useSettingsStore } from '../../store/useSettingsStore.ts';
 import { useAccountStore } from '../../store/useAccountStore.ts';
-import { useTradeSetupStore, tpLegSizes } from '../../store/useTradeSetupStore.ts';
+import { useTradeSetupStore, recalc, tpLegSizes } from '../../store/useTradeSetupStore.ts';
 import type { PaperEngine } from '../../engine/paper/PaperEngine.ts';
 import type { OrderType, Side } from '../../types/order.ts';
 import { useWalletStore } from '../../store/useWalletStore.ts';
@@ -156,11 +156,11 @@ export function OrderPanel({ engine }: Props) {
       return;
     }
 
-    // Recalculate size from current risk in case it was set/changed after setup creation
+    // Recalculate size from current risk (and fees, when counted) in case they changed after setup creation
     const currentRisk = parseFloat(useSettingsStore.getState().riskUsdc) || 0;
     const riskPerUnit = Math.abs(setup.entryPrice - setup.slPrice);
     const assetSize = riskPerUnit > 0 && currentRisk > 0
-      ? currentRisk / riskPerUnit
+      ? recalc({ ...setup, riskUsdc: currentRisk }).assetSize
       : setup.assetSize;
     const sizeStr = assetSize.toString();
 
@@ -455,12 +455,12 @@ export function OrderPanel({ engine }: Props) {
             <span style={{ fontWeight: 700, color: setup.side === 'buy' ? 'var(--up)' : 'var(--down)' }}>
               {setup.side === 'buy' ? 'LONG' : 'SHORT'} {setup.asset ?? currentAsset}
             </span>
-            <span style={{ color: '#8a8f98' }}>R:R {setup.rr.toFixed(1)}</span>
+            <span style={{ color: '#8a8f98' }}>R:R {setup.rr.toFixed(1)}{setup.feeRates ? ' net' : ''}</span>
           </div>
           <div>Entry: {setup.entryPrice.toFixed(2)} | Size: {setup.assetSize.toPrecision(4)}</div>
           <div>
             <span style={{ color: 'var(--up)' }}>
-              TP: {setup.tps.map(t => (setup.tps.length > 1 ? `${t.price.toFixed(2)} ${t.pct}%` : t.price.toFixed(2))).join(', ')} (+${setup.potentialPnl.toFixed(2)})
+              TP: {setup.tps.map(t => (setup.tps.length > 1 ? `${t.price.toFixed(2)} ${t.pct}%` : t.price.toFixed(2))).join(', ')} ({setup.potentialPnl < 0 ? '-' : '+'}${Math.abs(setup.potentialPnl).toFixed(2)})
             </span>
             {' · '}
             <span style={{ color: 'var(--down)' }}>SL: {setup.slPrice.toFixed(2)} (-${setup.potentialLoss.toFixed(2)})</span>
