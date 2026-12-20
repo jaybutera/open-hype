@@ -9,7 +9,7 @@ const base: LiveOpenOrder = {
 const orders: LiveOpenOrder[] = [
   base,
   { ...base, oid: 2, orderType: 'Take Profit Market', triggerPx: '81019.0' },
-  { ...base, oid: 3, orderType: 'Limit', isTrigger: false, triggerPx: '0.0', limitPx: '80000' },
+  { ...base, oid: 3, orderType: 'Limit', isTrigger: false, triggerPx: '0.0', limitPx: '80000', reduceOnly: false },
   { ...base, oid: 4, coin: 'ETH' },
 ];
 
@@ -19,6 +19,12 @@ describe('live order lines', () => {
     expect(lines.map(l => [l.id, l.tpsl, (l.triggerPx ?? l.price).toNumber()])).toEqual([
       ['live-1', 'sl', 80873], ['live-2', 'tp', 81019], ['live-3', undefined, 80000],
     ]);
+  });
+
+  it('labels a reduce-only limit as a TP at its limit price', () => {
+    const tp = { ...base, oid: 5, orderType: 'Limit', isTrigger: false, triggerPx: '0.0', limitPx: '81500', reduceOnly: true };
+    const [line] = liveLineOrders([tp], 'BTC');
+    expect([line.tpsl, line.price.toNumber(), line.triggerPx]).toEqual(['tp', 81500, undefined]);
   });
 
   it('a moved limit is drawn at the price it was sent to', () => {

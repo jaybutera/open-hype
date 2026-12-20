@@ -34,6 +34,8 @@ export interface LiveOpenOrder {
   timestamp: number;
   /** Time in force of a resting limit ("Gtc", "Alo", "Ioc"); null on triggers. */
   tif?: string | null;
+  /** Oids of TP/SL waiting on this order to fill. */
+  childOids?: number[];
 }
 
 export interface LiveFill {
@@ -73,6 +75,8 @@ interface RawOpenOrder {
   coin: string; side: 'A' | 'B'; limitPx: string; sz: string; oid: number; timestamp: number;
   triggerCondition: string; isTrigger: boolean; triggerPx: string; reduceOnly: boolean;
   orderType: string; origSz: string; isPositionTpsl: boolean; tif?: string | null;
+  /** TP/SL attached to an entry that has not filled yet. */
+  children?: { oid: number }[];
 }
 
 /** Builder-deployed dexes whose assets the app trades; each has its own clearinghouse. */
@@ -134,6 +138,7 @@ function toOrder(o: RawOpenOrder): LiveOpenOrder {
     limitPx: o.limitPx, sz: o.sz, origSz: o.origSz, orderType: o.orderType,
     isTrigger: o.isTrigger, triggerPx: o.triggerPx, triggerCondition: o.triggerCondition,
     reduceOnly: o.reduceOnly, isPositionTpsl: o.isPositionTpsl, timestamp: o.timestamp, tif: o.tif ?? null,
+    ...(Array.isArray(o.children) && o.children.length ? { childOids: o.children.map(c => c.oid) } : {}),
   };
 }
 

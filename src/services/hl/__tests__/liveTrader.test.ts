@@ -8,7 +8,7 @@ import { useLiveAccountStore } from '../../../store/useLiveAccountStore.ts';
 import { actionHash } from '../signing.ts';
 import {
   prepareOrder, placeLiveOrder, cancelLiveOrders, closeLivePosition, placeLivePositionTrigger, submitPrepared,
-  modifyLiveTrigger, prepareTriggerMove, modifyLiveLimit,
+  modifyLiveTrigger, prepareTriggerMove, modifyLiveLimit, restLiveTps,
 } from '../liveTrader.ts';
 import type { LiveOpenOrder } from '../../../store/useLiveAccountStore.ts';
 import { stubHyperliquidFetch, META, XYZ_META } from '../../../test/hlMocks.ts';
@@ -171,6 +171,46 @@ describe('position management', () => {
     await placeLivePositionTrigger('BTC', 'tp', 55000);
     expect(net.exchangeCalls()[0].action.orders[0]).toEqual(
       { a: 0, b: true, p: '60500', s: '0.03992', r: true, t: { trigger: { isMarket: true, triggerPx: '55000', tpsl: 'tp' } } });
+  });
+
+  it('maker TP on a held position is a resting reduce-only GTC limit at the TP', async () => {
+    useSettingsStore.setState({ makerTp: true });
+    const net = stubHyperliquidFetch({ exchange: () => ok([{ resting: { oid: 9 } }]) });
+    await placeLivePositionTrigger('BTC', 'tp', 55000);
+    expect(net.exchangeCalls()[0].action.orders[0]).toEqual(
+      { a: 0, b: true, p: '55000', s: '0.03992', r: true, t: { limit: { tif: 'Gtc' } } });
+  });
+
+  it('swaps a live TP trigger for a resting limit at the TP, limit first; leaves one waiting on its entry', async () => {
+    useSettingsStore.setState({ makerTp: true });
+    const tp = (oid: number, extra: Partial<LiveOpenOrder> = {}): LiveOpenOrder => ({
+      coin: 'BTC', oid, side: 'buy', limitPx: '55000', sz: '0.03992', origSz: '0.03992', orderType: 'Take Profit Limit',
+      isTrigger: true, triggerPx: '55011', triggerCondition: 'Price below 55011', reduceOnly: true, isPositionTpsl: false, timestamp: 1, ...extra,
+    });
+    useLiveAccountStore.setState({
+      openOrders: [
+        tp(101),
+        // A market TP from before maker TPs: rests at its trigger price.
+        tp(102, { orderType: 'Take Profit Market', limitPx: '60500', triggerPx: '54000', sz: '0.01' }),
+        // Waiting on an unfilled entry: not touched.
+        tp(103),
+        { ...tp(104), orderType: 'Limit', isTrigger: false, reduceOnly: false, side: 'sell', limitPx: '62000', childOids: [103] },
+      ],
+    });
+    const net = stubHyperliquidFetch({
+      exchange: b => (b.action.type === 'cancel' ? { status: 'ok', response: { type: 'cancel', data: { statuses: ['success'] } } } : ok([{ resting: { oid: 9 } }])),
+    });
+    await restLiveTps();
+    const acts = net.exchangeCalls().map(c => c.action);
+    expect(acts).toEqual([
+      { type: 'order', grouping: 'na', orders: [{ a: 0, b: true, p: '55000', s: '0.03992', r: true, t: { limit: { tif: 'Gtc' } } }] },
+      { type: 'cancel', cancels: [{ a: 0, o: 101 }] },
+      { type: 'order', grouping: 'na', orders: [{ a: 0, b: true, p: '54000', s: '0.01', r: true, t: { limit: { tif: 'Gtc' } } }] },
+      { type: 'cancel', cancels: [{ a: 0, o: 102 }] },
+    ]);
+    // Run again on the same (stale) list: nothing is sent twice.
+    await restLiveTps();
+    expect(net.exchangeCalls()).toHaveLength(4);
   });
 
   it('cancel maps coin to asset id and reports per-order failures', async () => {

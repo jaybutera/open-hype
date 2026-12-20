@@ -40,6 +40,7 @@ export function usePaperEngine(): PaperEngine {
   const getActiveAccount = usePaperAccountsStore(s => s.getActiveAccount);
   const makerRate = useFeeStore(s => s.makerRate);
   const takerRate = useFeeStore(s => s.takerRate);
+  const makerTp = useSettingsStore(s => s.makerTp);
   const fetchFees = useFeeStore(s => s.fetchFees);
   const resetFees = useFeeStore(s => s.resetToDefaults);
   const walletAddress = useWalletStore(s => s.address);
@@ -74,6 +75,10 @@ export function usePaperEngine(): PaperEngine {
   useEffect(() => {
     engine.setFeeRates(makerRate, takerRate);
   }, [engine, makerRate, takerRate]);
+
+  useEffect(() => {
+    engine.setRestTps(makerTp);
+  }, [engine, makerTp]);
 
   useEffect(() => {
     if (prevAccountRef.current !== activeAccountId) {

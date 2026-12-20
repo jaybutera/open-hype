@@ -97,7 +97,7 @@ function ordersFor(asset: string, mode: 'paper' | 'live'): SnapshotOrder[] {
     return useLiveAccountStore.getState().openOrders
       .filter(o => o.coin === asset)
       .map(o => {
-        const tpsl = o.isTrigger ? liveTpsl(o.orderType) : undefined;
+        const tpsl = o.isTrigger ? liveTpsl(o.orderType) : o.reduceOnly ? 'tp' as const : undefined;
         return {
           oid: o.oid,
           side: o.side,
