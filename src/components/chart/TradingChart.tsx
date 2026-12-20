@@ -11,6 +11,8 @@ import { OrderLinePrimitive, isLiveDraggable, isLiveTrigger, liveLinePx, liveLin
 import { modifyLiveLimit, modifyLiveTrigger, triggerKind } from '../../services/hl/liveTrader.ts';
 import { SessionPrimitive } from './SessionPrimitive.ts';
 import { FibPrimitive } from './FibPrimitive.ts';
+import { TrendLinePrimitive, type TrendPoints } from './TrendLinePrimitive.ts';
+import { barTimes, indexToTime, xToIndex } from './barCoords.ts';
 import { HLinePrimitive, snapPrice } from './HLinePrimitive.ts';
 import { DrawToolbox, type DrawTool } from './DrawToolbox.tsx';
 import { useDrawingStore } from '../../store/useDrawingStore.ts';
@@ -48,6 +50,23 @@ interface Props {
 const VOLUME_KEY = 'hl-volume';
 const TOOLBOX_KEY = 'hl-draw-toolbox';
 
+/** Chart-time points of a drawing as the store keeps them, in UTC ms. */
+const toStored = (d: TrendPoints) => ({
+  p1: Number(d.p1.toPrecision(8)),
+  p2: Number(d.p2.toPrecision(8)),
+  t1: chartTimeToUtc(d.t1) * 1000,
+  t2: chartTimeToUtc(d.t2) * 1000,
+});
+const toChart = (d: TrendPoints) => ({
+  p1: d.p1,
+  p2: d.p2,
+  t1: utcToChartTime(Math.floor(d.t1 / 1000)),
+  t2: utcToChartTime(Math.floor(d.t2 / 1000)),
+});
+
+/** Pixels the mouse must travel for a press to count as a drag, or a second click as a new point. */
+const DRAW_SLOP = 4;
+
 /** Status line while a setup is being drawn: what is placed so far and what finishes it. */
 function pendingHint(p: { side: 'buy' | 'sell'; clicks: number[]; entryFirst?: boolean }): string {
   const tail = 'ctrl+click adds TPs · Enter finishes · ESC cancels';
@@ -73,6 +92,7 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
   const orderLinePrimitivesRef = useRef<Map<string, OrderLinePrimitive>>(new Map());
   const sessionPrimitiveRef = useRef<SessionPrimitive | null>(null);
   const fibPrimitiveRef = useRef<FibPrimitive | null>(null);
+  const trendPrimitiveRef = useRef<TrendLinePrimitive | null>(null);
   const hlinePrimitivesRef = useRef<Map<string, HLinePrimitive>>(new Map());
   const [sessionsOn, setSessionsOn] = useState(true);
   const [alertsOn, setAlertsOn] = useState(true);
@@ -84,8 +104,12 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
   });
   /** Armed drawing tool; resets to 'none' once the drawing is placed. */
   const [tool, setTool] = useState<DrawTool>('none');
-  const fibMode = tool === 'fib';
-  const [fibFirstClick, setFibFirstClick] = useState<{ price: number; time: number } | null>(null);
+  /** First point of the fib or line being drawn: price, chart time, and where it was clicked. */
+  const [drawFirst, setDrawFirst] = useState<{ price: number; time: number; x: number; y: number } | null>(null);
+  const toolRef = useRef(tool);
+  toolRef.current = tool;
+  const drawFirstRef = useRef(drawFirst);
+  drawFirstRef.current = drawFirst;
   /** Line whose label is being typed, with the y of its line in the chart area. */
   const [editingLine, setEditingLine] = useState<{ id: string; y: number; text: string } | null>(null);
   const drawLines = useDrawingStore(s => s.lines);
@@ -96,6 +120,8 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
   const removeLine = useDrawingStore(s => s.removeLine);
   const addFib = useDrawingStore(s => s.addFib);
   const removeFib = useDrawingStore(s => s.removeFib);
+  const drawTrends = useDrawingStore(s => s.trends);
+  const addTrend = useDrawingStore(s => s.addTrend);
   const clearDrawings = useDrawingStore(s => s.clearAsset);
   /** Candles as plotted (deduped, sorted), real UTC ms; index-aligned with the series data. */
   const plottedRef = useRef<SnapshotCandle[]>([]);
@@ -179,6 +205,9 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
   // User drawings on the asset this pane charts (shared by both panes when they show the same asset)
   const paneLines = useMemo(() => drawLines.filter(l => l.asset === currentAsset), [drawLines, currentAsset]);
   const paneFibs = useMemo(() => drawFibs.filter(f => f.asset === currentAsset), [drawFibs, currentAsset]);
+  const paneTrends = useMemo(() => drawTrends.filter(t => t.asset === currentAsset), [drawTrends, currentAsset]);
+  const paneTrendsRef = useRef(paneTrends);
+  paneTrendsRef.current = paneTrends;
   const paneFibsRef = useRef(paneFibs);
   paneFibsRef.current = paneFibs;
   const paneLinesRef = useRef(paneLines);
@@ -233,6 +262,13 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
     series.attachPrimitive(fibPrim);
     fibPrimitiveRef.current = fibPrim;
 
+    const trendPrim = new TrendLinePrimitive({
+      onMove: (id, points) => useDrawingStore.getState().moveTrend(id, toStored(points)),
+      onRemove: id => useDrawingStore.getState().removeTrend(id),
+    });
+    series.attachPrimitive(trendPrim);
+    trendPrimitiveRef.current = trendPrim;
+
     const onResize = () => {
       chart.applyOptions({
         width: container.clientWidth,
@@ -257,6 +293,7 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
       alertPrimRef.current = null;
       sessionPrimitiveRef.current = null;
       fibPrimitiveRef.current = null;
+      trendPrimitiveRef.current = null;
     };
   }, []);
 
@@ -324,12 +361,29 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
 
   // Fibs for this asset, from the drawing store (UTC ms) into chart time for the primitive
   useEffect(() => {
-    fibPrimitiveRef.current?.setFibs(paneFibs.map(f => ({
-      id: f.id, p1: f.p1, p2: f.p2,
-      t1: utcToChartTime(Math.floor(f.t1 / 1000)),
-      t2: utcToChartTime(Math.floor(f.t2 / 1000)),
-    })));
+    fibPrimitiveRef.current?.setFibs(paneFibs.map(f => ({ id: f.id, ...toChart(f) })));
   }, [paneFibs]);
+
+  useEffect(() => {
+    trendPrimitiveRef.current?.setLines(paneTrends.map(t => ({ id: t.id, ...toChart(t) })));
+  }, [paneTrends]);
+
+  // An armed tool takes the mouse: dragging draws instead of panning. Wheel zoom stays on.
+  useEffect(() => {
+    if (tool === 'none') return;
+    chartRef.current?.applyOptions({ handleScroll: { pressedMouseMove: false } });
+    return () => chartRef.current?.applyOptions({ handleScroll: { pressedMouseMove: true } });
+  }, [tool]);
+
+  // A half-drawn fib or line belongs to the asset its first point was placed on.
+  useEffect(() => { setDrawFirst(null); }, [currentAsset]);
+
+  // The first point shows at once; the mouse handler then stretches the preview to the cursor.
+  useEffect(() => {
+    const at = drawFirst && { p1: drawFirst.price, p2: drawFirst.price, t1: drawFirst.time, t2: drawFirst.time };
+    fibPrimitiveRef.current?.setPreview(tool === 'fib' ? at : null);
+    trendPrimitiveRef.current?.setPreview(tool === 'trend' ? at : null);
+  }, [drawFirst, tool]);
 
   // One draggable primitive per horizontal line on this asset
   useEffect(() => {
@@ -450,19 +504,6 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
       }
     }
 
-    if (fibFirstClick !== null) {
-      try {
-        priceLinesRef.current.push(series.createPriceLine({
-          price: fibFirstClick.price,
-          color: 'rgba(255, 255, 255, 0.4)',
-          lineWidth: 1,
-          lineStyle: LineStyle.SparseDotted,
-          axisLabelVisible: true,
-          title: 'Fib ●',
-        }));
-      } catch {}
-    }
-
     // Pending setup click markers — only on the active pane (where it's being drawn)
     if (pendingSetup && isActive) {
       const color = pendingSetup.side === 'buy' ? up : down;
@@ -479,7 +520,36 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
         } catch {}
       }
     }
-  }, [mode, paperPositions, livePositions, liveOrders, pendingSetup, currentAsset, fibFirstClick, isActive, engine, up, down]);
+  }, [mode, paperPositions, livePositions, liveOrders, pendingSetup, currentAsset, isActive, engine, up, down]);
+
+  /**
+   * Price and time under the mouse for a drawing. Clicks on the axes count at the pane's edge, and
+   * left or right of the candles the time carries on at the bar interval; null only with no candles.
+   */
+  const drawPointAt = useCallback((x: number, y: number): { price: number; time: number } | null => {
+    const chart = chartRef.current;
+    const series = seriesRef.current;
+    const el = chartContainerRef.current;
+    if (!chart || !series || !el) return null;
+    const ts = chart.timeScale();
+    const px = Math.max(0, Math.min(x, ts.width() - 1));
+    const py = Math.max(0, Math.min(y, el.clientHeight - ts.height() - 1));
+    const index = xToIndex(chart, px);
+    const price = series.coordinateToPrice(py);
+    const time = index === null ? null : indexToTime(barTimes(series), index);
+    return price === null || time === null ? null : { price: Number(price), time };
+  }, []);
+
+  /** Second point of the armed fib or line: store the drawing and put the tool away. */
+  const finishDrawing = useCallback((x: number, y: number) => {
+    const first = drawFirstRef.current;
+    const p = drawPointAt(x, y);
+    if (!first || !p) return;
+    const add = toolRef.current === 'fib' ? addFib : addTrend;
+    add(currentAsset, toStored({ p1: first.price, p2: p.price, t1: first.time, t2: p.time }));
+    setDrawFirst(null);
+    setTool('none');
+  }, [drawPointAt, addFib, addTrend, currentAsset]);
 
   // Mouse down: pane becomes active, then handle trade box / fib / setup clicks / alt+click alert
   const handleChartClick = useCallback((e: React.MouseEvent) => {
@@ -494,6 +564,19 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
 
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+
+    // An armed fib or line takes every click, over setup boxes, order lines and other drawings too.
+    if (tool === 'fib' || tool === 'trend') {
+      e.preventDefault();
+      if (!drawFirst) {
+        const p = drawPointAt(x, y);
+        if (p) setDrawFirst({ ...p, x, y });
+      } else if (Math.hypot(x - drawFirst.x, y - drawFirst.y) > DRAW_SLOP) {
+        finishDrawing(x, y);
+      }
+      return;
+    }
+
     const price = seriesRef.current.coordinateToPrice(y);
     if (price === null || price === undefined) return;
     const priceNum = Number(price);
@@ -540,6 +623,12 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
       }
       const fibId = fibPrimitiveRef.current?.handleMouseDown(x, y);
       if (fibId) { removeFib(fibId); return; }
+      const trend = trendPrimitiveRef.current;
+      // A setup being drawn gets its clicks even where a line crosses the level.
+      if (!e.altKey && !useTradeSetupStore.getState().pendingSetup && trend?.handleMouseDown(x, y)) {
+        if (trend.isDragging) chartRef.current?.applyOptions({ handleScroll: false, handleScale: false });
+        return;
+      }
     }
 
     for (const prim of tradeBoxPrimitivesRef.current.values()) {
@@ -554,26 +643,6 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
         chartRef.current?.applyOptions({ handleScroll: false, handleScale: false });
         return;
       }
-    }
-
-    if (fibMode && chartRef.current) {
-      const clickTime = chartRef.current.timeScale().coordinateToTime(x);
-      if (clickTime === null) return;
-      const timeNum = clickTime as number;
-
-      if (fibFirstClick === null) {
-        setFibFirstClick({ price: priceNum, time: timeNum });
-      } else {
-        addFib(currentAsset, {
-          p1: fibFirstClick.price,
-          p2: priceNum,
-          t1: chartTimeToUtc(fibFirstClick.time) * 1000,
-          t2: chartTimeToUtc(timeNum) * 1000,
-        });
-        setFibFirstClick(null);
-        setTool('none');
-      }
-      return;
     }
 
     const setupStore = useTradeSetupStore.getState();
@@ -633,7 +702,7 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
         level: Number(priceNum.toPrecision(5)),
       });
     }
-  }, [currentAsset, addClick, startSetupAt, interval, tool, fibMode, fibFirstClick, addFib, addLine, removeFib, activePaneId, paneId, setActivePane]);
+  }, [currentAsset, addClick, startSetupAt, interval, tool, drawFirst, drawPointAt, finishDrawing, addLine, removeFib, activePaneId, paneId, setActivePane]);
 
   // Double-click on a drawn line opens its label for typing
   const handleChartDoubleClick = useCallback((e: React.MouseEvent) => {
@@ -933,6 +1002,7 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
         visible: bars > 0 ? { from: plotted[from].t, to: plotted[to].t, bars } : { from: 0, to: 0, bars: 0 },
         candles: slice,
         fibs: paneFibsRef.current.map(f => ({ id: f.id, p1: f.p1, p2: f.p2, t1: f.t1, t2: f.t2 })),
+        trendLines: paneTrendsRef.current.map(t => ({ id: t.id, p1: t.p1, p2: t.p2, t1: t.t1, t2: t.t2 })),
         lines: paneLinesRef.current.map(l => ({ id: l.id, price: l.price, ...(l.text ? { text: l.text } : {}) })),
       };
     });
@@ -943,7 +1013,19 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
 
     const rect = chartContainerRef.current?.getBoundingClientRect();
     if (!rect) return;
+    const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
+
+    const first = drawFirstRef.current;
+    if (first) {
+      const p = drawPointAt(x, y);
+      if (!p) return;
+      const prim = toolRef.current === 'fib' ? fibPrimitiveRef.current : trendPrimitiveRef.current;
+      prim?.setPreview({ p1: first.price, p2: p.price, t1: first.time, t2: p.time });
+      return;
+    }
+    if (trendPrimitiveRef.current?.handleMouseMove(x, y)) return;
+
     const price = seriesRef.current.coordinateToPrice(y);
     if (price === null || price === undefined) return;
     const priceNum = Number(price);
@@ -959,9 +1041,24 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
     for (const prim of hlinePrimitivesRef.current.values()) {
       if (prim.handleMouseMove(priceNum)) return;
     }
-  }, []);
+  }, [drawPointAt]);
 
-  const handleChartMouseUp = useCallback(() => {
+  const handleChartMouseUp = useCallback((e: React.MouseEvent) => {
+    // Pressing at the first point and releasing elsewhere draws in one drag.
+    const first = drawFirstRef.current;
+    const rect = chartContainerRef.current?.getBoundingClientRect();
+    if (first && rect) {
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      if (Math.hypot(x - first.x, y - first.y) > DRAW_SLOP) finishDrawing(x, y);
+      return;
+    }
+
+    if (trendPrimitiveRef.current?.handleMouseUp()) {
+      chartRef.current?.applyOptions({ handleScroll: true, handleScale: true });
+      return;
+    }
+
     for (const prim of tradeBoxPrimitivesRef.current.values()) {
       if (prim.handleMouseUp()) {
         chartRef.current?.applyOptions({ handleScroll: true, handleScale: true });
@@ -982,7 +1079,7 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
         return;
       }
     }
-  }, []);
+  }, [finishDrawing]);
 
   useEffect(() => {
     sessionPrimitiveRef.current?.setEnabled(sessionsOn);
@@ -999,7 +1096,7 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
         clearPending();
         cancelAddTp();
         setTool('none');
-        setFibFirstClick(null);
+        setDrawFirst(null);
         setEditingLine(null);
       }
     };
@@ -1007,8 +1104,8 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
     return () => window.removeEventListener('keydown', handler);
   }, [clearPending, finishPending, cancelAddTp, isActive]);
 
-  const drawHint = tool === 'fib'
-    ? (!fibFirstClick ? 'Click first fib point — ESC to cancel' : 'Click second fib point — ESC to cancel')
+  const drawHint = tool === 'fib' || tool === 'trend'
+    ? `Click ${drawFirst ? 'second' : 'first'} ${tool === 'fib' ? 'fib' : 'line'} point — ESC to cancel`
     : tool === 'line'
     ? 'Click to place a horizontal line — ESC to cancel'
     : null;
@@ -1102,8 +1199,8 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
           Vol
         </button>
         <button
-          onClick={() => { setToolboxOpen(v => !v); setTool('none'); setFibFirstClick(null); }}
-          title="Drawing tools: horizontal lines and fibs"
+          onClick={() => { setToolboxOpen(v => !v); setTool('none'); setDrawFirst(null); }}
+          title="Drawing tools: lines, horizontal lines and fibs"
           style={toolbarButtonStyle(toolboxOpen)}
         >
           Draw
@@ -1147,11 +1244,11 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
         {toolboxOpen && (
           <DrawToolbox
             tool={tool}
-            setTool={t => { setTool(t); setFibFirstClick(null); }}
+            setTool={t => { setActivePane(paneId); setTool(t); setDrawFirst(null); }}
             hint={tool !== 'none' ? drawHint : null}
-            drawingCount={paneLines.length + paneFibs.length}
+            drawingCount={paneLines.length + paneFibs.length + paneTrends.length}
             onClear={() => clearDrawings(currentAsset)}
-            onClose={() => { setToolboxOpen(false); setTool('none'); setFibFirstClick(null); }}
+            onClose={() => { setToolboxOpen(false); setTool('none'); setDrawFirst(null); }}
           />
         )}
         {editingLine && (

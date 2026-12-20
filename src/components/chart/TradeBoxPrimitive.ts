@@ -11,7 +11,7 @@ import type {
   SeriesType,
 } from 'lightweight-charts';
 import type { CanvasRenderingTarget2D } from 'fancy-canvas';
-import { MAX_TPS, TP_PCT_STEP, type SetupField, type TradeSetup } from '../../store/useTradeSetupStore.ts';
+import { MAX_TPS, TP_PCT_STEP, tpOutcome, type SetupField, type TradeSetup } from '../../store/useTradeSetupStore.ts';
 import { upColor, downColor, chartBgColor, withAlpha } from '../../store/useThemeStore.ts';
 
 type DragField = SetupField;
@@ -98,18 +98,17 @@ export interface TradeBoxLayout {
 }
 
 function entryInfo(setup: TradeSetup): string {
-  const rr = `R:R ${setup.rr.toFixed(1)}${setup.tps.length > 1 ? ' avg' : ''}`;
+  const rr = `R:R ${setup.rr.toFixed(1)}${setup.tps.length > 1 ? ' avg' : ''}${setup.feeRates ? ' net' : ''}`;
   return `${setup.side === 'buy' ? 'LONG' : 'SHORT'} ${fmtSize(setup.assetSize)} · ${rr}`;
 }
 
 function tpText(setup: TradeSetup, i: number): string {
   const t = setup.tps[i];
-  const move = Math.abs(t.price - setup.entryPrice);
-  const pnl = setup.assetSize * (t.pct / 100) * move;
-  if (setup.tps.length === 1) return `+${fmtUsd(pnl)} USD`;
-  const risk = Math.abs(setup.entryPrice - setup.slPrice);
-  const r = risk > 0 ? move / risk : 0;
-  return `TP${i + 1} · ${t.pct}% · ${r.toFixed(1)}R · +${fmtUsd(pnl)}`;
+  const { pnl, r } = tpOutcome(setup, t);
+  // Fees can outweigh a close TP.
+  const usd = `${pnl < 0 ? '−' : '+'}${fmtUsd(Math.abs(pnl))}`;
+  if (setup.tps.length === 1) return `${usd} USD`;
+  return `TP${i + 1} · ${t.pct}% · ${r.toFixed(1)}R · ${usd}`;
 }
 
 /**

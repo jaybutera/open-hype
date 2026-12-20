@@ -75,7 +75,7 @@ request stream), no extra deps.
 - `TradingChart.tsx` — the **active pane** registers a snapshot provider that reads
   `chart.timeScale().getVisibleLogicalRange()` and slices the candles accordingly. Also
   attaches/detaches an `AiOverlayPrimitive` per enabled set whose `asset` matches the pane's
-  asset (same pattern as `tradeBoxPrimitivesRef`). User drawings (fibs and horizontal lines)
+  asset (same pattern as `tradeBoxPrimitivesRef`). User drawings (fibs, point-to-point lines and horizontal lines)
   live in `useDrawingStore` keyed by asset and persisted to localStorage (`hl-drawings`); the
   snapshot reads this asset's slice. The chart-time helpers are needed by the snapshot; move `utcToChartTime` / `getNyOffset` into
   `src/utils/chartTime.ts` and re-export from `TradingChart.tsx` so `JournalChart.tsx` and
@@ -161,6 +161,7 @@ interface ChartSnapshot {
   pendingSetup: { side: 'long'|'short'; clicks: number[] } | null;
   fibs: Array<{ id: string; p1: number; p2: number; t1: number; t2: number }>;  // t in UTC ms
   lines: Array<{ id: string; price: number; text?: string }>;   // horizontal lines the user drew
+  trendLines?: Array<{ id: string; p1: number; p2: number; t1: number; t2: number }>;  // point-to-point lines, t in UTC ms
   overlays: Array<{ id: string; name: string; enabled: boolean }>;
 }
 ```

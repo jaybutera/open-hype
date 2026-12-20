@@ -1,13 +1,13 @@
 import type { CSSProperties } from 'react';
 
-export type DrawTool = 'none' | 'line' | 'fib';
+export type DrawTool = 'none' | 'trend' | 'line' | 'fib';
 
 interface Props {
   tool: DrawTool;
   setTool: (t: DrawTool) => void;
   /** Hint under the buttons: what the next click does. */
   hint: string | null;
-  /** Count of lines and fibs on this asset; shows Clear when > 0. */
+  /** Count of drawings on this asset; shows Clear when > 0. */
   drawingCount: number;
   onClear: () => void;
   onClose: () => void;
@@ -37,7 +37,9 @@ function toolStyle(active: boolean): CSSProperties {
 
 /**
  * Frosted drawing toolbox over the chart's top-left corner. A tool is armed
- * until the drawing is placed (one click for a line, two for a fib) or ESC.
+ * until the drawing is placed (one click for a horizontal line, two points for a
+ * trend line or fib) or ESC. While armed the box lets clicks through, so a point
+ * under it can be placed.
  * Sits beside the chart canvas, not inside it, so its clicks never reach the
  * chart's mouse handlers.
  */
@@ -64,6 +66,7 @@ export function DrawToolbox({ tool, setTool, hint, drawingCount, onClear, onClos
         flexDirection: 'column',
         gap: 2,
         userSelect: 'none',
+        ...(tool !== 'none' ? { pointerEvents: 'none' as const, opacity: 0.6 } : {}),
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0 4px 4px' }}>
@@ -76,19 +79,22 @@ export function DrawToolbox({ tool, setTool, hint, drawingCount, onClear, onClos
           ×
         </button>
       </div>
+      <button onClick={() => toggle('trend')} style={toolStyle(tool === 'trend')} title="Line between two points. Hover it to drag an end, drag the whole line, or delete it with ×.">
+        <span style={{ fontFamily: 'monospace', width: 14, textAlign: 'center' }}>╱</span> Line
+      </button>
       <button onClick={() => toggle('line')} style={toolStyle(tool === 'line')} title="Horizontal line (Ctrl+Click places one without the tool). Drag to move, double-click to label, × to delete.">
-        <span style={{ fontFamily: 'monospace', width: 14, textAlign: 'center' }}>─</span> Line
+        <span style={{ fontFamily: 'monospace', width: 14, textAlign: 'center' }}>─</span> Horizontal
       </button>
       <button onClick={() => toggle('fib')} style={toolStyle(tool === 'fib')} title="Fib retracement: click the two anchor points">
         <span style={{ fontFamily: 'monospace', width: 14, textAlign: 'center' }}>≡</span> Fib
       </button>
       {drawingCount > 0 && (
-        <button onClick={onClear} style={{ ...BTN, background: 'transparent', border: '1px solid transparent', color: '#8a8f98' }} title="Remove every line and fib on this asset">
+        <button onClick={onClear} style={{ ...BTN, background: 'transparent', border: '1px solid transparent', color: '#8a8f98' }} title="Remove every drawing on this asset">
           <span style={{ fontFamily: 'monospace', width: 14, textAlign: 'center' }}>⌫</span> Clear ({drawingCount})
         </button>
       )}
       <div style={{ fontSize: 10, color: hint ? '#e1e4e8' : '#6a6f78', padding: '4px 4px 0', maxWidth: 190, lineHeight: 1.35 }}>
-        {hint ?? 'Ctrl+Click: line · Alt+Click a line: alert at its price'}
+        {hint ?? 'Ctrl+Click: horizontal line · Alt+Click a line: alert at its price'}
       </div>
     </div>
   );

@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import type { Side } from '../types/order.ts';
 import { useSettingsStore } from './useSettingsStore.ts';
 import { useMarketStore, type PaneId } from './useMarketStore.ts';
+import { useFeeStore } from './useFeeStore.ts';
+import { feeRatesFor } from '../services/fees.ts';
 import { newId } from '../utils/id.ts';
 
 /** One take-profit leg: closes `pct` percent of the setup's size at `price`. */
@@ -42,6 +44,8 @@ export interface TradeSetup {
   asset: string;
   /** Bar time (s) of the first click; the box starts here. */
   startTime?: number;
+  /** Fee rates counted in size, P&L and R; absent while the "Include fees in R" setting is off. */
+  feeRates?: { entry: number; exit: number };
 }
 
 interface PendingSetup {
@@ -153,19 +157,49 @@ function calcSetup(side: Side, entry: number, sl: number, tpPrices: number[], ri
   });
 }
 
-function recalc(setup: TradeSetup): TradeSetup {
-  const { side, entryPrice, slPrice, riskUsdc } = setup;
-  const tps = sortTps(side, setup.tps);
-  const riskPerUnit = Math.abs(entryPrice - slPrice);
-  const assetSize = riskPerUnit > 0 ? riskUsdc / riskPerUnit : 0;
-  let potentialPnl = 0;
-  let rr = 0;
+/** Rates this setup would pay, or undefined while fees are left out of setups. */
+function setupFeeRates(setup: TradeSetup): TradeSetup['feeRates'] {
+  const { setupFees, mode } = useSettingsStore.getState();
+  if (!setupFees) return undefined;
+  const { maker, taker } = feeRatesFor(setup.asset);
+  // The entry is a GTC limit: maker when it rests, taker when it is already through the market.
+  // The paper engine charges maker on every limit.
+  const mid = parseFloat(useMarketStore.getState().allMids[setup.asset] ?? '');
+  const crosses = mode === 'live' && mid > 0 && (setup.side === 'buy' ? setup.entryPrice >= mid : setup.entryPrice <= mid);
+  // TP and SL are market triggers, so both exits are taker.
+  return { entry: crosses ? taker : maker, exit: taker };
+}
+
+/** What one unit loses at the SL, fees included when the setup counts them. */
+function lossPerUnit({ entryPrice, slPrice, feeRates }: TradeSetup): number {
+  const move = Math.abs(entryPrice - slPrice);
+  if (move === 0 || !feeRates) return move;
+  return move + entryPrice * feeRates.entry + slPrice * feeRates.exit;
+}
+
+/** P&L and R of one TP leg filling, net of fees when the setup counts them. */
+export function tpOutcome(setup: TradeSetup, tp: TakeProfit): { pnl: number; r: number } {
+  const { entryPrice, assetSize, feeRates } = setup;
+  const fees = feeRates ? entryPrice * feeRates.entry + tp.price * feeRates.exit : 0;
+  const net = Math.abs(tp.price - entryPrice) - fees;
+  const loss = lossPerUnit(setup);
+  return { pnl: assetSize * (tp.pct / 100) * net, r: loss > 0 ? net / loss : 0 };
+}
+
+/** Size, P&L and R from the setup's prices, its risk and the current fee setting. */
+export function recalc(setup: TradeSetup): TradeSetup {
+  const tps = sortTps(setup.side, setup.tps);
+  const next: TradeSetup = { ...setup, tps, tpPrice: tps[0].price, potentialLoss: setup.riskUsdc, feeRates: setupFeeRates(setup) };
+  const loss = lossPerUnit(next);
+  next.assetSize = loss > 0 ? setup.riskUsdc / loss : 0;
+  next.potentialPnl = 0;
+  next.rr = 0;
   for (const t of tps) {
-    const move = Math.abs(t.price - entryPrice);
-    potentialPnl += assetSize * (t.pct / 100) * move;
-    if (riskPerUnit > 0) rr += (t.pct / 100) * (move / riskPerUnit);
+    const o = tpOutcome(next, t);
+    next.potentialPnl += o.pnl;
+    next.rr += (t.pct / 100) * o.r;
   }
-  return { ...setup, tps, tpPrice: tps[0].price, assetSize, potentialPnl, potentialLoss: riskUsdc, rr };
+  return next;
 }
 
 /** Size each TP leg closes; the last leg takes what rounding leaves so the legs add up to `size`. */
@@ -315,15 +349,17 @@ export const useTradeSetupStore = create<TradeSetupStore>((set, get) => ({
   setExecuteOutcome: (ok, message) => set({ executeOutcome: { ok, message, at: Date.now() } }),
 }));
 
-// Recompute all active setups when riskUsdc changes
-let _prevRisk = useSettingsStore.getState().riskUsdc;
-useSettingsStore.subscribe((state) => {
-  if (state.riskUsdc === _prevRisk) return;
-  _prevRisk = state.riskUsdc;
-  const risk = parseFloat(state.riskUsdc) || 0;
+/** Recompute every active setup, on the current Risk. */
+function recalcAll() {
   const { activeSetups } = useTradeSetupStore.getState();
   if (activeSetups.length === 0) return;
-  useTradeSetupStore.setState({
-    activeSetups: activeSetups.map(s => recalc({ ...s, riskUsdc: risk })),
-  });
+  const riskUsdc = parseFloat(useSettingsStore.getState().riskUsdc) || 0;
+  useTradeSetupStore.setState({ activeSetups: activeSetups.map(s => recalc({ ...s, riskUsdc })) });
+}
+
+useSettingsStore.subscribe((s, prev) => {
+  if (s.riskUsdc !== prev.riskUsdc || s.setupFees !== prev.setupFees || s.mode !== prev.mode) recalcAll();
+});
+useFeeStore.subscribe((s, prev) => {
+  if (s.makerRate !== prev.makerRate || s.takerRate !== prev.takerRate) recalcAll();
 });
