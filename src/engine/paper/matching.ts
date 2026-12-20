@@ -90,7 +90,7 @@ export function matchTriggersByCandle(
   const fills: FillResult[] = [];
 
   for (const order of orders) {
-    if (order.type !== 'trigger') continue;
+    if (order.type !== 'trigger' || order.isMarket === false) continue;
     // Skip orders whose parent entry hasn't filled yet
     if (order.parentOid && allOpenOrders) {
       if (allOpenOrders.some(o => o.id === order.parentOid)) continue;
@@ -142,23 +142,14 @@ export function matchOrders(orders: PaperOrder[], midPrice: Decimal, allOpenOrde
         });
       }
     } else if (order.type === 'trigger') {
-      if (shouldTrigger(order, midPrice)) {
-        if (order.isMarket) {
-          fills.push({
-            order,
-            fillPrice: midPrice,  // fill at market (taker)
-            fillSize: order.size,
-            isMaker: false,
-          });
-        } else {
-          // Convert to limit — fill at the limit price if price is already past it
-          fills.push({
-            order,
-            fillPrice: order.price,
-            fillSize: order.size,
-            isMaker: true,
-          });
-        }
+      // Limit triggers are not filled here: the engine turns them into resting limits (activateLimitTriggers).
+      if (order.isMarket !== false && shouldTrigger(order, midPrice)) {
+        fills.push({
+          order,
+          fillPrice: midPrice,  // fill at market (taker)
+          fillSize: order.size,
+          isMaker: false,
+        });
       }
     }
   }
@@ -203,4 +194,23 @@ export function matchDwell(
     fills.push({ order, fillPrice: order.price, fillSize: order.size, isMaker: true });
   }
   return fills;
+}
+
+/**
+ * Limit triggers (maker TPs) whose trigger price was reached, by the mid or a candle's high/low.
+ * Same parent rules as market triggers: not before the entry fills, not on a wick from before it.
+ */
+export function limitTriggersHit(
+  orders: PaperOrder[],
+  high: Decimal,
+  low: Decimal,
+  allOpenOrders: PaperOrder[],
+  candleOpenTime?: number,
+): PaperOrder[] {
+  return orders.filter(order => {
+    if (order.type !== 'trigger' || order.isMarket !== false) return false;
+    if (order.parentOid && allOpenOrders.some(o => o.id === order.parentOid)) return false;
+    if (candleOpenTime !== undefined && order.parentFilledAt !== undefined && order.parentFilledAt >= candleOpenTime) return false;
+    return shouldTriggerFromCandle(order, high, low);
+  });
 }

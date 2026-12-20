@@ -7,6 +7,7 @@ import {
   cancelLiveOrders, closeLivePosition, placeLivePositionTrigger, type LiveResult,
 } from '../../services/hl/liveTrader.ts';
 import { ChaseButton } from './ChaseButton.tsx';
+import { isLiveLimitTp } from '../../services/tpOrder.ts';
 
 const th = { padding: '6px 8px', textAlign: 'right' as const };
 const td = { padding: '8px', textAlign: 'right' as const };
@@ -299,7 +300,7 @@ export function LivePositionTable() {
                       {o.coin} {o.side.toUpperCase()}
                     </td>
                     <td style={td}>{o.orderType}{o.reduceOnly ? ' (RO)' : ''}</td>
-                    <td style={td}>{o.isTrigger ? `${o.triggerCondition}` : o.limitPx}</td>
+                    <td style={td}>{isLiveLimitTp(o) ? `${o.limitPx} limit, ${o.triggerCondition}` : o.isTrigger ? `${o.triggerCondition}` : o.limitPx}</td>
                     <td style={td}>{o.sz}{o.sz !== o.origSz && <span style={{ color: '#555' }}> / {o.origSz}</span>}</td>
                     <td style={{ ...td, paddingRight: 16 }}>
                       {tradingReady && (

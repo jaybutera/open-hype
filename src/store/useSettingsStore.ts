@@ -27,6 +27,15 @@ function saveRisk(v: string) {
   try { localStorage.setItem(RISK_KEY, v); } catch {}
 }
 
+const MAKER_TP_KEY = 'hl-maker-tp';
+function loadMakerTp(): { makerTp: boolean; tpLeadPct: number } {
+  try {
+    const v = JSON.parse(localStorage.getItem(MAKER_TP_KEY) ?? 'null');
+    if (v && typeof v.makerTp === 'boolean' && v.tpLeadPct > 0) return { makerTp: v.makerTp, tpLeadPct: +v.tpLeadPct };
+  } catch {}
+  return { makerTp: true, tpLeadPct: 0.02 };
+}
+
 const CHASE_KEY = 'hl-chase-close';
 function loadChase(): { chaseTimeoutSec: number; chaseMaxAdversePct: number } {
   const d = { chaseTimeoutSec: 20, chaseMaxAdversePct: 0.03 };
@@ -49,6 +58,10 @@ interface SettingsStore {
   riskUsdc: string;
   /** Trade setups count trading fees in their size, P&L and R. */
   setupFees: boolean;
+  /** TPs go out as a trigger just before the TP that rests a limit at the TP, so a fill pays maker. */
+  makerTp: boolean;
+  /** How far before the TP price (percent) that trigger sits. */
+  tpLeadPct: number;
   /** Chase close gives up and market closes after this many seconds. */
   chaseTimeoutSec: number;
   /** ...or once the mid has moved this many percent against the position. */
@@ -61,6 +74,7 @@ interface SettingsStore {
   setSizeUsdc: (s: string) => void;
   setRiskUsdc: (s: string) => void;
   setSetupFees: (v: boolean) => void;
+  setMakerTp: (v: { makerTp?: boolean; tpLeadPct?: number }) => void;
   setChase: (v: { chaseTimeoutSec?: number; chaseMaxAdversePct?: number }) => void;
   setSide: (s: Side) => void;
   toggleFavorite: (coin: string) => void;
@@ -75,6 +89,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   riskUsdc: loadRisk(),
   setupFees: loadSetupFees(),
   ...loadChase(),
+  ...loadMakerTp(),
   side: 'buy',
   favorites: loadFavorites(),
   setMode: (mode) => set({ mode }),
@@ -85,6 +100,15 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   setSetupFees: (setupFees) => {
     try { localStorage.setItem(SETUP_FEES_KEY, setupFees ? '1' : '0'); } catch {}
     set({ setupFees });
+  },
+  setMakerTp: (v) => {
+    const cur = get();
+    const next = {
+      makerTp: v.makerTp ?? cur.makerTp,
+      tpLeadPct: v.tpLeadPct && v.tpLeadPct > 0 ? v.tpLeadPct : cur.tpLeadPct,
+    };
+    try { localStorage.setItem(MAKER_TP_KEY, JSON.stringify(next)); } catch {}
+    set(next);
   },
   setChase: (v) => {
     const cur = get();

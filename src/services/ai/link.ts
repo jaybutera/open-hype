@@ -4,6 +4,7 @@
  * Dev server only; in a production build `import.meta.hot` is undefined and
  * startAiLink() does nothing.
  */
+import { liveExitPx, paperExitPx } from '../tpOrder.ts';
 import { useMarketStore, type PaneId } from '../../store/useMarketStore.ts';
 import { useSettingsStore } from '../../store/useSettingsStore.ts';
 import { useAccountStore } from '../../store/useAccountStore.ts';
@@ -101,7 +102,7 @@ function ordersFor(asset: string, mode: 'paper' | 'live'): SnapshotOrder[] {
           oid: o.oid,
           side: o.side,
           type: o.orderType,
-          price: parseFloat(o.isTrigger ? o.triggerPx : o.limitPx),
+          price: parseFloat(liveExitPx(o)),
           size: parseFloat(o.sz),
           reduceOnly: o.reduceOnly,
           ...(tpsl ? { tpsl } : {}),
@@ -114,7 +115,7 @@ function ordersFor(asset: string, mode: 'paper' | 'live'): SnapshotOrder[] {
       oid: o.id,
       side: o.side,
       type: o.type === 'trigger' ? `trigger${o.tpsl ? ` ${o.tpsl}` : ''}` : 'limit',
-      price: (o.type === 'trigger' && o.triggerPx ? o.triggerPx : o.price).toNumber(),
+      price: paperExitPx(o).toNumber(),
       size: o.size.toNumber(),
       reduceOnly: o.reduceOnly,
       ...(o.type === 'trigger' && o.tpsl ? { tpsl: o.tpsl } : {}),

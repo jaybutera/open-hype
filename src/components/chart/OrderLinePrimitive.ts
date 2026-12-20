@@ -13,10 +13,11 @@ import Decimal from 'decimal.js';
 import type { PaperOrder } from '../../engine/paper/matching.ts';
 import type { LiveOpenOrder } from '../../store/useLiveAccountStore.ts';
 import { triggerKind, isLiveLimit } from '../../services/hl/liveTrader.ts';
+import { isLiveLimitTp, liveExitPx, paperExitPx } from '../../services/tpOrder.ts';
 import { upColor, downColor, chartBgColor, withAlpha } from '../../store/useThemeStore.ts';
 
 /** What an order line needs: a paper order, or a live trigger order mapped into the same shape. */
-export type LineOrder = Pick<PaperOrder, 'id' | 'side' | 'price' | 'size' | 'tpsl' | 'triggerPx'>;
+export type LineOrder = Pick<PaperOrder, 'id' | 'side' | 'price' | 'size' | 'tpsl' | 'triggerPx' | 'isMarket'>;
 
 /** Live TP/SL trigger orders. */
 export function isLiveTrigger(o: { isTrigger: boolean; orderType: string }): boolean {
@@ -28,9 +29,9 @@ export function isLiveDraggable(o: { isTrigger: boolean; orderType: string }): b
   return isLiveTrigger(o) || isLiveLimit(o);
 }
 
-/** The price a live order's line sits at: trigger price for TP/SL, limit price otherwise. */
+/** The price a live order's line sits at: trigger price for TP/SL, limit price for limits and limit TPs. */
 export function liveLinePx(o: LiveOpenOrder): string {
-  return isLiveTrigger(o) ? o.triggerPx : o.limitPx;
+  return isLiveTrigger(o) ? liveExitPx(o) : o.limitPx;
 }
 
 /**
@@ -38,7 +39,12 @@ export function liveLinePx(o: LiveOpenOrder): string {
  * `moves` holds orders already sent to a new price, drawn there until the account refresh shows it.
  */
 export function liveLineOrders(orders: LiveOpenOrder[], coin: string, moves: Record<number, { px: number }> = {}): LineOrder[] {
-  return orders.filter(o => o.coin === coin && isLiveDraggable(o)).map(o => isLiveTrigger(o)
+  return orders.filter(o => o.coin === coin && isLiveDraggable(o)).map(o => isLiveLimitTp(o)
+    ? {
+      id: `live-${o.oid}`, side: o.side, price: new Decimal(moves[o.oid]?.px ?? o.limitPx), size: new Decimal(o.sz),
+      tpsl: 'tp' as const, triggerPx: new Decimal(o.triggerPx), isMarket: false,
+    }
+    : isLiveTrigger(o)
     ? {
       id: `live-${o.oid}`, side: o.side, price: new Decimal(o.limitPx), size: new Decimal(o.sz),
       tpsl: triggerKind(o.orderType), triggerPx: new Decimal(moves[o.oid]?.px ?? o.triggerPx),
@@ -64,7 +70,7 @@ function orderLabel(ord: LineOrder): string {
 }
 
 function orderPrice(ord: LineOrder): number {
-  return (ord.triggerPx ?? ord.price).toNumber();
+  return paperExitPx(ord).toNumber();
 }
 
 function fmtPrice(p: number): string {

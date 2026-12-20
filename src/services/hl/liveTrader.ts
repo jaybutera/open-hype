@@ -9,6 +9,8 @@ import { buildAssetIndex, type AssetInfo } from './assets.ts';
 import { formatPrice, formatSize } from './format.ts';
 import { ExchangeClient, ExchangeError, isUnknownSignerError, type Grouping, type OrderStatus } from './exchange.ts';
 import type { OrderWire, Side, TIF, TpSl } from '../../types/order.ts';
+import { makerTpOn, tpTriggerPx, isLiveLimitTp } from '../tpOrder.ts';
+import { hlTick } from '../chase/chase.ts';
 
 /** Worst-price cap for market (IOC) orders, same default as the official SDK. */
 export const MARKET_SLIPPAGE = 0.05;
@@ -78,12 +80,33 @@ function mid(coin: string): Decimal {
 }
 
 function triggerWire(asset: AssetInfo, closeIsBuy: boolean, triggerPx: Decimal.Value, size: string, tpsl: TpSl): OrderWire {
+  if (tpsl === 'tp' && makerTpOn()) return makerTpWire(asset, closeIsBuy, triggerPx, size);
   const px = new Decimal(triggerPx);
   const limit = closeIsBuy ? px.mul(1 + TRIGGER_SLIPPAGE) : px.mul(1 - TRIGGER_SLIPPAGE);
   return {
     a: asset.assetId, b: closeIsBuy,
     p: formatPrice(limit, asset.szDecimals), s: size, r: true,
     t: { trigger: { isMarket: true, triggerPx: formatPrice(px, asset.szDecimals), tpsl } },
+  };
+}
+
+/** Trigger price just before `tp` for a maker TP, on the exchange's price grid and at least a tick before the TP. */
+function makerTpTrigger(asset: AssetInfo, closeIsBuy: boolean, tp: Decimal): string {
+  const want = new Decimal(tpTriggerPx(tp.toNumber(), closeIsBuy ? 'buy' : 'sell'));
+  let trig = new Decimal(formatPrice(want, asset.szDecimals));
+  if (closeIsBuy ? trig.lte(tp) : trig.gte(tp)) {
+    const tick = hlTick(tp, asset.szDecimals);
+    trig = new Decimal(formatPrice(closeIsBuy ? tp.plus(tick) : tp.minus(tick), asset.szDecimals));
+  }
+  return formatPrice(trig, asset.szDecimals);
+}
+
+/** Maker TP: limit trigger, trigger just before the TP, limit at the TP (see services/tpOrder). */
+function makerTpWire(asset: AssetInfo, closeIsBuy: boolean, tpPx: Decimal.Value, size: string): OrderWire {
+  const tp = new Decimal(formatPrice(tpPx, asset.szDecimals));
+  return {
+    a: asset.assetId, b: closeIsBuy, p: formatPrice(tp, asset.szDecimals), s: size, r: true,
+    t: { trigger: { isMarket: false, triggerPx: makerTpTrigger(asset, closeIsBuy, tp), tpsl: 'tp' } },
   };
 }
 
@@ -277,11 +300,32 @@ export async function prepareTriggerMove(order: LiveOpenOrder, newTriggerPx: Dec
   const asset = await resolveAsset(order.coin);
   const px = new Decimal(newTriggerPx);
   if (!px.isFinite() || px.lte(0)) throw new Error(`Invalid trigger price ${newTriggerPx}`);
+  const closeIsBuy = order.side === 'buy';
+  const sz = new Decimal(order.sz);
+
+  // A limit TP's line is its limit (the TP); move the limit there and keep the trigger just before it.
+  if (isLiveLimitTp(order)) {
+    const tp = new Decimal(formatPrice(px, asset.szDecimals));
+    const m = mid(order.coin);
+    if (closeIsBuy ? tp.gte(m) : tp.lte(m)) {
+      throw new Error(`TP ${tp.toString()} must be ${closeIsBuy ? 'below' : 'above'} the current price ${m.toString()}`);
+    }
+    const triggerPx = makerTpTrigger(asset, closeIsBuy, tp);
+    return {
+      oid: order.oid,
+      triggerPx: tp.toString(),
+      order: {
+        a: asset.assetId, b: closeIsBuy, p: formatPrice(tp, asset.szDecimals),
+        s: sz.gt(0) ? formatSize(sz, asset.szDecimals) : '0', r: order.reduceOnly,
+        t: { trigger: { isMarket: false, triggerPx, tpsl: 'tp' } },
+      },
+    };
+  }
+
   const triggerPx = formatPrice(px, asset.szDecimals);
 
   // A trigger dropped through the current price would fire at once; refuse instead.
   const m = mid(order.coin);
-  const closeIsBuy = order.side === 'buy';
   const wantAbove = (tpsl === 'tp') !== closeIsBuy;
   const t = new Decimal(triggerPx);
   if (wantAbove ? t.lte(m) : t.gte(m)) {
@@ -294,7 +338,6 @@ export async function prepareTriggerMove(order: LiveOpenOrder, newTriggerPx: Dec
     // Limit triggers keep their offset from the trigger.
     : new Decimal(order.limitPx).plus(t.minus(order.triggerPx));
   if (limit.lte(0)) throw new Error(`Limit price for #${order.oid} would be ${limit.toString()}`);
-  const sz = new Decimal(order.sz);
   return {
     oid: order.oid,
     triggerPx,

@@ -21,7 +21,7 @@ beforeEach(() => {
   useTradeSetupStore.setState({ activeSetups: [], pendingSetup: null });
   useFeeStore.getState().resetToDefaults();
   useMarketStore.setState({ allMids: { BTC: '100500' } });
-  useSettingsStore.setState({ mode: 'paper', riskUsdc: '100', setupFees: true });
+  useSettingsStore.setState({ mode: 'paper', riskUsdc: '100', setupFees: true, makerTp: false });
 });
 
 describe('setups with fees counted', () => {
@@ -62,10 +62,10 @@ describe('setups with fees counted', () => {
 
   it('counts a live entry through the market as taker, a resting one as maker', () => {
     useSettingsStore.setState({ mode: 'live' });
-    expect(draw('buy', 100000, 99800, 100400).feeRates).toEqual({ entry: M, exit: T });
+    expect(draw('buy', 100000, 99800, 100400).feeRates).toEqual({ entry: M, tp: T, sl: T });
     useMarketStore.setState({ allMids: { BTC: '99900' } });
     draw('buy', 100000, 99800, 100400);
-    expect(useTradeSetupStore.getState().activeSetups[1].feeRates).toEqual({ entry: T, exit: T });
+    expect(useTradeSetupStore.getState().activeSetups[1].feeRates).toEqual({ entry: T, tp: T, sl: T });
   });
 
   it('uses the HIP-3 rates of an xyz market', () => {
@@ -78,6 +78,18 @@ describe('setups with fees counted', () => {
     s.addClick(6990, null, on, true);
     const r = s.addClick(7020, null, on)!.feeRates!;
     expect(r.entry).toBeCloseTo(0.00003, 10);
-    expect(r.exit).toBeCloseTo(0.00009, 10);
+    expect(r.tp).toBeCloseTo(0.00009, 10);
+    expect(r.sl).toBeCloseTo(0.00009, 10);
+  });
+
+  it('counts a maker TP exit at the maker rate and the SL at taker', () => {
+    useSettingsStore.getState().setMakerTp({ makerTp: true });
+    const s = draw('buy', 100000, 99800, 100400);
+    expect(s.feeRates).toEqual({ entry: M, tp: M, sl: T });
+    expect(s.assetSize * (200 + 100000 * M + 99800 * T)).toBeCloseTo(100, 8);
+    expect(s.potentialPnl).toBeCloseTo(s.assetSize * (400 - 100000 * M - 100400 * M), 8);
+    const withMaker = s.rr;
+    useSettingsStore.getState().setMakerTp({ makerTp: false });
+    expect(current().rr).toBeLessThan(withMaker);
   });
 });
