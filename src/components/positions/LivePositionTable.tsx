@@ -6,6 +6,7 @@ import { NETWORK } from '../../services/hl/network.ts';
 import {
   cancelLiveOrders, closeLivePosition, placeLivePositionTrigger, type LiveResult,
 } from '../../services/hl/liveTrader.ts';
+import { ChaseButton } from './ChaseButton.tsx';
 
 const th = { padding: '6px 8px', textAlign: 'right' as const };
 const td = { padding: '8px', textAlign: 'right' as const };
@@ -250,7 +251,11 @@ export function LivePositionTable() {
                       <td style={{ ...td, color: pos.unrealizedPnl >= 0 ? 'var(--up)' : 'var(--down)', fontWeight: 600 }}>${fmt(pos.unrealizedPnl)}</td>
                       <td style={td}>{pos.liquidationPx ?? '-'}</td>
                       <td style={{ padding: 8 }}>{tradingReady && <TriggerInput pos={pos} run={run} />}</td>
-                      <td style={{ ...td, paddingRight: 16 }}>
+                      <td style={{ ...td, paddingRight: 16, whiteSpace: 'nowrap' }}>
+                        <ChaseButton
+                          mode="live" coin={pos.coin} disabled={!tradingReady || busy}
+                          confirm={() => confirmMainnet(`Chase close ${pos.coin} with limit orders`)}
+                        />{' '}
                         <button
                           className="btn-danger"
                           disabled={!tradingReady || busy}

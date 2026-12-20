@@ -361,3 +361,99 @@ export function modifyLiveTrigger(order: LiveOpenOrder, newTriggerPx: Decimal.Va
     return res.ok ? { ...res, message: `${triggerKind(order.orderType)!.toUpperCase()} moved to ${m.triggerPx}` } : res;
   });
 }
+
+/* Chase close: post-only reduce-only limits that follow the touch (see services/chase). */
+
+function randomCloid(): string {
+  const b = new Uint8Array(16);
+  crypto.getRandomValues(b);
+  return '0x' + Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+}
+
+function chaseWire(asset: AssetInfo, isBuy: boolean, px: Decimal.Value, size: Decimal.Value, cloid: string): OrderWire {
+  return {
+    a: asset.assetId, b: isBuy, p: formatPrice(px, asset.szDecimals),
+    s: formatSize(size, asset.szDecimals), r: true, t: { limit: { tif: 'Alo' } }, c: cloid,
+  };
+}
+
+/** The live account and sub-account a chase acts on, fixed when it starts. */
+export interface LiveChaseTarget { coin: string; user: string; vault: string | null; signer: string }
+
+export function liveChaseTarget(coin: string): LiveChaseTarget {
+  const user = selectActiveAccount(useWalletStore.getState());
+  if (!user) throw new Error('Connect a wallet first');
+  return { coin, user, vault: vault(), signer: exchange().signerAddress };
+}
+
+export function liveChaseValid(t: LiveChaseTarget): boolean {
+  const w = useWalletStore.getState();
+  return w.tradingStatus === 'ready' && w.agent?.address === t.signer
+    && selectActiveAccount(w) === t.user && vault() === t.vault;
+}
+
+/** Signed position size straight from the exchange, not the polled store. */
+export async function livePositionSize(t: LiveChaseTarget): Promise<Decimal> {
+  const dex = t.coin.includes(':') ? t.coin.split(':')[0] : '';
+  const state = await postInfo<{ assetPositions?: { position: { coin: string; szi: string } }[] }>(
+    { type: 'clearinghouseState', user: t.user, ...(dex ? { dex } : {}) });
+  const p = state?.assetPositions?.find(ap => ap.position.coin === t.coin);
+  return new Decimal(p?.position.szi ?? 0);
+}
+
+export type ChaseSend = { kind: 'resting'; oid: number; cloid: string } | { kind: 'filled' } | { kind: 'unknown'; cloid: string } | { kind: 'rejected'; message: string };
+
+function chaseResult(statuses: OrderStatus[], cloid: string): ChaseSend {
+  const s = statuses[0];
+  if (!s) return { kind: 'unknown', cloid };
+  if (s.kind === 'resting') return { kind: 'resting', oid: s.oid, cloid };
+  if (s.kind === 'filled') return { kind: 'filled' };
+  if (s.kind === 'error') return { kind: 'rejected', message: s.message };
+  return { kind: 'unknown', cloid };
+}
+
+async function chaseSend(t: LiveChaseTarget, send: (ex: ExchangeClient, cloid: string, asset: AssetInfo) => Promise<OrderStatus[]>): Promise<ChaseSend> {
+  const cloid = randomCloid();
+  try {
+    return chaseResult(await send(exchange(), cloid, await resolveAsset(t.coin)), cloid);
+  } catch (e) {
+    return { kind: 'rejected', message: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export function placeChaseLimit(t: LiveChaseTarget, isBuy: boolean, px: Decimal.Value, size: Decimal.Value): Promise<ChaseSend> {
+  return chaseSend(t, (ex, cloid, asset) => ex.placeOrders([chaseWire(asset, isBuy, px, size, cloid)], 'na', t.vault));
+}
+
+export function moveChaseLimit(t: LiveChaseTarget, oid: number, isBuy: boolean, px: Decimal.Value, size: Decimal.Value): Promise<ChaseSend> {
+  return chaseSend(t, (ex, cloid, asset) => ex.batchModify([{ oid, order: chaseWire(asset, isBuy, px, size, cloid) }], t.vault));
+}
+
+/** Oid of a resting order by its client order id, or null. */
+export async function findLiveOrderByCloid(t: LiveChaseTarget, cloid: string): Promise<number | null> {
+  const dex = t.coin.includes(':') ? t.coin.split(':')[0] : '';
+  const orders = await postInfo<{ oid: number; cloid?: string | null }[]>(
+    { type: 'frontendOpenOrders', user: t.user, ...(dex ? { dex } : {}) });
+  return orders.find(o => o.cloid?.toLowerCase() === cloid.toLowerCase())?.oid ?? null;
+}
+
+export async function cancelChaseLimit(t: LiveChaseTarget, oid: number): Promise<void> {
+  const asset = await resolveAsset(t.coin);
+  await exchange().cancel([{ a: asset.assetId, o: oid }], t.vault);
+}
+
+/** Reduce-only IOC market close of `signedSize` (the size just read from the exchange). */
+export function marketCloseSize(t: LiveChaseTarget, signedSize: Decimal): Promise<LiveResult> {
+  return run(async () => {
+    const p = await prepareOrder({ coin: t.coin, side: signedSize.gt(0) ? 'sell' : 'buy', size: signedSize.abs(), kind: 'market', reduceOnly: true });
+    return describeStatuses(await exchange().placeOrders(p.wires, 'na', t.vault));
+  });
+}
+
+export async function liveSzDecimals(coin: string): Promise<number> {
+  return (await resolveAsset(coin)).szDecimals;
+}
+
+export function refreshLiveAccount(): void {
+  refreshAccount();
+}

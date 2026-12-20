@@ -27,6 +27,16 @@ function saveRisk(v: string) {
   try { localStorage.setItem(RISK_KEY, v); } catch {}
 }
 
+const CHASE_KEY = 'hl-chase-close';
+function loadChase(): { chaseTimeoutSec: number; chaseMaxAdversePct: number } {
+  const d = { chaseTimeoutSec: 20, chaseMaxAdversePct: 0.03 };
+  try {
+    const v = JSON.parse(localStorage.getItem(CHASE_KEY) ?? 'null');
+    if (v && v.chaseTimeoutSec > 0 && v.chaseMaxAdversePct > 0) return { chaseTimeoutSec: +v.chaseTimeoutSec, chaseMaxAdversePct: +v.chaseMaxAdversePct };
+  } catch {}
+  return d;
+}
+
 function loadSetupFees(): boolean {
   try { return localStorage.getItem(SETUP_FEES_KEY) === '1'; } catch { return false; }
 }
@@ -39,6 +49,10 @@ interface SettingsStore {
   riskUsdc: string;
   /** Trade setups count trading fees in their size, P&L and R. */
   setupFees: boolean;
+  /** Chase close gives up and market closes after this many seconds. */
+  chaseTimeoutSec: number;
+  /** ...or once the mid has moved this many percent against the position. */
+  chaseMaxAdversePct: number;
   side: Side;
   favorites: string[];
   setMode: (m: 'paper' | 'live') => void;
@@ -47,6 +61,7 @@ interface SettingsStore {
   setSizeUsdc: (s: string) => void;
   setRiskUsdc: (s: string) => void;
   setSetupFees: (v: boolean) => void;
+  setChase: (v: { chaseTimeoutSec?: number; chaseMaxAdversePct?: number }) => void;
   setSide: (s: Side) => void;
   toggleFavorite: (coin: string) => void;
   isFavorite: (coin: string) => boolean;
@@ -59,6 +74,7 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   sizeUsdc: '',
   riskUsdc: loadRisk(),
   setupFees: loadSetupFees(),
+  ...loadChase(),
   side: 'buy',
   favorites: loadFavorites(),
   setMode: (mode) => set({ mode }),
@@ -69,6 +85,15 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   setSetupFees: (setupFees) => {
     try { localStorage.setItem(SETUP_FEES_KEY, setupFees ? '1' : '0'); } catch {}
     set({ setupFees });
+  },
+  setChase: (v) => {
+    const cur = get();
+    const next = {
+      chaseTimeoutSec: v.chaseTimeoutSec && v.chaseTimeoutSec > 0 ? v.chaseTimeoutSec : cur.chaseTimeoutSec,
+      chaseMaxAdversePct: v.chaseMaxAdversePct && v.chaseMaxAdversePct > 0 ? v.chaseMaxAdversePct : cur.chaseMaxAdversePct,
+    };
+    try { localStorage.setItem(CHASE_KEY, JSON.stringify(next)); } catch {}
+    set(next);
   },
   setSide: (side) => set({ side }),
   toggleFavorite: (coin) => {

@@ -3,6 +3,7 @@ import { ws } from '../services/ws/connection.ts';
 import { useMarketStore } from '../store/useMarketStore.ts';
 import { useReplayStore } from '../store/useReplayStore.ts';
 import { useAccountStore } from '../store/useAccountStore.ts';
+import { setTopOfBook, clearTopOfBook } from '../services/hl/book.ts';
 import type { PaperEngine } from '../engine/paper/PaperEngine.ts';
 import type { CandleData, CandleInterval } from '../types/market.ts';
 
@@ -63,6 +64,7 @@ export function useWebSocket(engine: PaperEngine): void {
       const unsub = ws.subscribe('bbo', { coin }, (data) => {
         const msg = data as { coin: string; bbo: [{ px: string } | null, { px: string } | null] };
         if (!msg || msg.coin !== coin || !Array.isArray(msg.bbo)) return;
+        setTopOfBook(coin, msg.bbo[0]?.px, msg.bbo[1]?.px);
         const mid = bboMid(msg.bbo[0]?.px, msg.bbo[1]?.px);
         if (!mid) return;
         pending = mid;
@@ -72,6 +74,7 @@ export function useWebSocket(engine: PaperEngine): void {
       });
       return () => {
         bboTracked.delete(coin);
+        clearTopOfBook(coin);
         if (timer) clearTimeout(timer);
         unsub();
       };
