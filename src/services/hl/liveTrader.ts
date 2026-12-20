@@ -110,6 +110,11 @@ function makerTpWire(asset: AssetInfo, closeIsBuy: boolean, tpPx: Decimal.Value,
   };
 }
 
+/** A TP as a plain resting order: reduce-only GTC limit at the TP. */
+function tpLimitWire(asset: AssetInfo, closeIsBuy: boolean, px: Decimal.Value, size: string): OrderWire {
+  return { a: asset.assetId, b: closeIsBuy, p: formatPrice(px, asset.szDecimals), s: size, r: true, t: { limit: { tif: 'Gtc' } } };
+}
+
 /** Validate and build the exact wires that will be signed. Throws with a user-facing message. */
 export async function prepareOrder(input: LiveOrderInput): Promise<PreparedOrder> {
   const asset = await resolveAsset(input.coin);
@@ -246,7 +251,10 @@ export async function placeLiveOrder(input: LiveOrderInput): Promise<LiveResult>
   return submitPrepared(prepared);
 }
 
-/** Reduce-only market TP or SL for the whole open position. */
+/**
+ * TP or SL for the whole open position. With maker TP on, a TP is a resting reduce-only limit at the
+ * TP (on the book now, so it pays maker); otherwise, and for an SL, a reduce-only market trigger.
+ */
 export function placeLivePositionTrigger(coin: string, tpsl: TpSl, triggerPx: Decimal.Value): Promise<LiveResult> {
   return run(async () => {
     await ensureSynced();
@@ -254,6 +262,13 @@ export function placeLivePositionTrigger(coin: string, tpsl: TpSl, triggerPx: De
     const pos = useLiveAccountStore.getState().positions.find(p => p.coin === coin);
     if (!pos) throw new Error(`No open ${coin} position`);
     const asset = await resolveAsset(coin);
+    if (tpsl === 'tp' && makerTpOn()) {
+      const closeIsBuy = pos.szi < 0;
+      const px = new Decimal(formatPrice(triggerPx, asset.szDecimals));
+      const m = mid(coin);
+      if (closeIsBuy ? px.gte(m) : px.lte(m)) throw new Error(`TP ${px.toString()} must be ${closeIsBuy ? 'below' : 'above'} the current price ${m.toString()}`);
+      return describeStatuses(await exchange().placeOrders([tpLimitWire(asset, closeIsBuy, px, formatSize(Math.abs(pos.szi), asset.szDecimals))], 'na', v));
+    }
     const wire = triggerWire(asset, pos.szi < 0, triggerPx, formatSize(Math.abs(pos.szi), asset.szDecimals), tpsl);
     return describeStatuses(await exchange().placeOrders([wire], 'na', v));
   });
@@ -499,4 +514,54 @@ export async function liveSzDecimals(coin: string): Promise<number> {
 
 export function refreshLiveAccount(): void {
   refreshAccount();
+}
+
+/** TP triggers being swapped for a resting limit, and ones that failed recently (oid -> retry after). */
+const resting = new Set<number>();
+const retryAfter = new Map<number, number>();
+const RETRY_MS = 30_000;
+
+/**
+ * Once an entry has filled its TP trigger is live; swap it for a reduce-only GTC limit at the TP, so the
+ * TP sits on the book and pays maker. The limit goes on before the trigger is cancelled, so the
+ * position is never without a TP. TPs still waiting on an unfilled entry are left alone.
+ */
+export async function restLiveTps(): Promise<void> {
+  if (!makerTpOn()) return;
+  const w = useWalletStore.getState();
+  if (w.tradingStatus !== 'ready') return;
+  const { positions, openOrders } = useLiveAccountStore.getState();
+  const waiting = new Set(openOrders.flatMap(o => o.childOids ?? []));
+  const now = Date.now();
+  for (const o of openOrders) {
+    if (!o.isTrigger || triggerKind(o.orderType) !== 'tp' || waiting.has(o.oid) || resting.has(o.oid)) continue;
+    if ((retryAfter.get(o.oid) ?? 0) > now) continue;
+    const pos = positions.find(p => p.coin === o.coin);
+    if (!pos || (pos.szi < 0) !== (o.side === 'buy')) continue;
+    resting.add(o.oid);
+    try {
+      const asset = await resolveAsset(o.coin);
+      const posSz = new Decimal(Math.abs(pos.szi));
+      const sz = new Decimal(o.sz);
+      const size = formatSize(sz.gt(0) && sz.lt(posSz) ? sz : posSz, asset.szDecimals);
+      const px = isLiveLimitTp(o) ? o.limitPx : o.triggerPx;
+      const v = vault();
+      // A limit already there (an earlier swap whose cancel failed) is enough; only the trigger goes.
+      const pxWire = formatPrice(px, asset.szDecimals);
+      const already = openOrders.some(x => x.coin === o.coin && !x.isTrigger && x.reduceOnly && x.side === o.side
+        && formatPrice(x.limitPx, asset.szDecimals) === pxWire);
+      if (!already) {
+        const placed = await exchange().placeOrders([tpLimitWire(asset, o.side === 'buy', px, size)], 'na', v);
+        if (placed[0]?.kind === 'error') throw new Error(placed[0].message);
+      }
+      await exchange().cancel([{ a: asset.assetId, o: o.oid }], v);
+      // Until the account refresh drops it, a stale list still shows the trigger: don't swap it twice.
+      retryAfter.set(o.oid, now + 60_000);
+    } catch {
+      retryAfter.set(o.oid, now + RETRY_MS);
+    } finally {
+      resting.delete(o.oid);
+      refreshAccount();
+    }
+  }
 }

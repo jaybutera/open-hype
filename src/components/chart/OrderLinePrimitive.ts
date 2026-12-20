@@ -49,7 +49,8 @@ export function liveLineOrders(orders: LiveOpenOrder[], coin: string, moves: Rec
       id: `live-${o.oid}`, side: o.side, price: new Decimal(o.limitPx), size: new Decimal(o.sz),
       tpsl: triggerKind(o.orderType), triggerPx: new Decimal(moves[o.oid]?.px ?? o.triggerPx),
     }
-    : { id: `live-${o.oid}`, side: o.side, price: new Decimal(moves[o.oid]?.px ?? o.limitPx), size: new Decimal(o.sz) });
+    // A reduce-only limit is a TP resting on the book.
+    : { id: `live-${o.oid}`, side: o.side, price: new Decimal(moves[o.oid]?.px ?? o.limitPx), size: new Decimal(o.sz), ...(o.reduceOnly ? { tpsl: 'tp' as const } : {}) });
 }
 
 const LINE_HIT_TOLERANCE = 6;

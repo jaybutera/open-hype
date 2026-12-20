@@ -1,5 +1,6 @@
 import Decimal from 'decimal.js';
 import type { OrderRequest, PlaceOrderResult, Side } from '../../types/order.ts';
+import { paperExitPx } from '../../services/tpOrder.ts';
 import { DEFAULT_LEVERAGE, MAINTENANCE_MARGIN_RATE, MAKER_FEE_RATE, TAKER_FEE_RATE } from '../../config/constants.ts';
 import { matchOrders, matchTriggersByCandle, matchDwell, limitTouched, dwellKey, limitTriggersHit, type PaperOrder, type FillResult } from './matching.ts';
 import { applyFill, computeUnrealizedPnl, computeLiquidationPrice, type PaperPosition } from './positions.ts';
@@ -86,6 +87,8 @@ export class PaperEngine {
   private onUpdate: ((state: PaperState) => void) | null;
   private onRejection: ((reason: string, order: PaperOrder) => void) | null = null;
   private now: () => number;
+
+  private restTps = false;
 
   constructor(config: PaperEngineConfig = {}) {
     this.balance = new Decimal(config.initialBalance ?? '10000');
@@ -241,7 +244,8 @@ export class PaperEngine {
       pos.unrealizedPnl = computeUnrealizedPnl(pos, mid);
     }
 
-    const activated = this.activateLimitTriggers(coin, mid, mid, mid);
+    const rested = this.restTps && this.restActiveTps(coin, mid);
+    const activated = this.activateLimitTriggers(coin, mid, mid, mid) || rested;
 
     // Try to fill orders for this coin
     const coinOrders = this.openOrders.filter(o => o.coin === coin);
@@ -266,6 +270,31 @@ export class PaperEngine {
     }
 
     this.emitUpdate();
+  }
+
+  /**
+   * TP triggers whose entry has filled (or that never had one) while a position is open on their side
+   * become reduce-only limits at the TP, on the book now so a fill pays maker. One already through the
+   * market fills at once as taker at `mid`. Returns whether any changed.
+   */
+  private restActiveTps(coin: string, mid: Decimal): boolean {
+    const pos = this.positions.get(coin);
+    if (!pos || pos.szi.isZero()) return false;
+    const closeSide = pos.szi.gt(0) ? 'sell' : 'buy';
+    const ready = this.openOrders.filter(o => o.coin === coin && o.type === 'trigger' && o.tpsl === 'tp' && o.side === closeSide
+      && !(o.parentOid && this.openOrders.some(p => p.id === o.parentOid)));
+    for (const o of ready) {
+      o.price = paperExitPx(o);
+      o.type = 'limit';
+      o.isMarket = false;
+      o.reduceOnly = true;
+      o.triggerPx = undefined;
+      o.parentOid = undefined;
+      o.timestamp = this.now();
+      const crossed = o.side === 'sell' ? mid.gte(o.price) : mid.lte(o.price);
+      if (crossed) this.executeFill({ order: o, fillPrice: mid, fillSize: o.size, isMaker: false });
+    }
+    return ready.length > 0;
   }
 
   /**
@@ -597,6 +626,11 @@ export class PaperEngine {
     const dex = this.dexFee(coin);
     const r = dex ? hip3Rates(this.makerRate, this.takerRate, dex) : { makerRate: this.makerRate, takerRate: this.takerRate };
     return calculateFee(size, price, isMaker, r.makerRate, r.takerRate);
+  }
+
+  /** Maker TP: active TPs (entry filled, or none) become resting reduce-only limits at the TP. */
+  setRestTps(on: boolean): void {
+    this.restTps = on;
   }
 
   setFeeRates(makerRate: string, takerRate: string): void {

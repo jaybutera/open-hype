@@ -94,3 +94,48 @@ describe('maker TP on paper', () => {
     expect(engine.getOpenOrders()).toHaveLength(0);
   });
 });
+
+describe('resting TPs on paper (maker TP on)', () => {
+  beforeEach(() => engine.setRestTps(true));
+
+  it('a TP on a held position goes on the book as a limit at the TP on the next tick', () => {
+    longBtc();
+    engine.placeOrder({
+      coin: 'BTC', side: 'sell', price: '101000', size: '1', reduceOnly: true,
+      orderType: { trigger: { isMarket: true, triggerPx: '101000', tpsl: 'tp' } },
+    });
+    engine.onPriceUpdate('BTC', '100000');
+    const o = engine.getOpenOrders()[0];
+    expect(o).toMatchObject({ type: 'limit', tpsl: 'tp', reduceOnly: true });
+    expect(o.price.toString()).toBe('101000');
+    engine.onPriceUpdate('BTC', '101000');
+    expect(+fills()[0].fee).toBeCloseTo(101000 * M, 8);
+  });
+
+  it('a setup TP stays a trigger until its entry fills, then rests as a limit', () => {
+    const entry = engine.placeOrder({ coin: 'BTC', side: 'buy', price: '99000', size: '1', reduceOnly: false, orderType: { limit: { tif: 'Gtc' } } });
+    for (const [tpsl, px, isMarket] of [['tp', '101000', false], ['sl', '98000', true]] as const) {
+      engine.placeOrder({
+        coin: 'BTC', side: 'sell', price: px, size: '1', reduceOnly: false,
+        orderType: { trigger: { isMarket, triggerPx: tpsl === 'tp' ? '100980' : px, tpsl } }, parentOid: String(entry.oid),
+      });
+    }
+    engine.onPriceUpdate('BTC', '99500');
+    expect(engine.getOpenOrders().map(o => `${o.tpsl ?? 'entry'}:${o.type}`)).toEqual(['entry:limit', 'tp:trigger', 'sl:trigger']);
+    engine.onPriceUpdate('BTC', '99000');
+    engine.onPriceUpdate('BTC', '99100');
+    expect(engine.getOpenOrders().map(o => `${o.tpsl}:${o.type}`)).toEqual(['tp:limit', 'sl:trigger']);
+    expect(engine.getOpenOrders()[0].price.toString()).toBe('101000');
+  });
+
+  it('a TP already through the market when it goes live fills at once as taker', () => {
+    longBtc();
+    engine.placeOrder({
+      coin: 'BTC', side: 'sell', price: '101000', size: '1', reduceOnly: true,
+      orderType: { trigger: { isMarket: true, triggerPx: '101000', tpsl: 'tp' } },
+    });
+    engine.onPriceUpdate('BTC', '101200');
+    expect(fills()[0].price).toBe('101200');
+    expect(+fills()[0].fee).toBeCloseTo(101200 * T, 8);
+  });
+});

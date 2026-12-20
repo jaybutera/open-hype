@@ -3,6 +3,7 @@ import { useWalletStore, selectActiveAccount } from '../store/useWalletStore.ts'
 import { useLiveAccountStore } from '../store/useLiveAccountStore.ts';
 import { useSettingsStore } from '../store/useSettingsStore.ts';
 import { requestWalletAnnouncements } from '../services/wallet/eip1193.ts';
+import { restLiveTps } from '../services/hl/liveTrader.ts';
 
 const POLL_MS = 5000;
 
@@ -30,5 +31,13 @@ export function useLiveAccountSync(): void {
       if (++ticks % 6 === 0) void useWalletStore.getState().loadSubAccounts();
     }, POLL_MS);
     return () => clearInterval(id);
+  }, [address, mode]);
+
+  // Maker TP: once an entry has filled, its TP trigger becomes a resting limit at the TP.
+  useEffect(() => {
+    if (!address || mode !== 'live') return;
+    return useLiveAccountStore.subscribe((s, prev) => {
+      if (s.openOrders !== prev.openOrders || s.positions !== prev.positions) void restLiveTps();
+    });
   }, [address, mode]);
 }
