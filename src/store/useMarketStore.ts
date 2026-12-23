@@ -60,6 +60,18 @@ const DEFAULT_PANE: ChartPane = {
   loading: false,
 };
 
+const PANE_KEY = 'hl-chart-pane';
+/** The asset and interval last open in the main pane, so a reload comes back to them. */
+function loadPane(): Partial<ChartPane> {
+  try {
+    const v = JSON.parse(localStorage.getItem(PANE_KEY) ?? 'null');
+    if (v && typeof v.asset === 'string' && v.asset && typeof v.interval === 'string' && v.interval) {
+      return { asset: v.asset, interval: v.interval as CandleInterval };
+    }
+  } catch {}
+  return {};
+}
+
 export const useMarketStore = create<MarketStore>((set, get) => ({
   meta: null,
   xyzMeta: null,
@@ -68,7 +80,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   allMids: {},
 
   panes: {
-    primary: { ...DEFAULT_PANE },
+    primary: { ...DEFAULT_PANE, ...loadPane() },
     secondary: undefined,
   },
   activePaneId: 'primary',
@@ -287,3 +299,10 @@ function intervalToMs(interval: CandleInterval): number {
   };
   return map[interval] ?? 300_000;
 }
+
+useMarketStore.subscribe((s, p) => {
+  const now = s.panes.primary;
+  const was = p.panes.primary;
+  if (!now || (now.asset === was?.asset && now.interval === was?.interval)) return;
+  try { localStorage.setItem(PANE_KEY, JSON.stringify({ asset: now.asset, interval: now.interval })); } catch {}
+});
