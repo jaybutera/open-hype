@@ -29,7 +29,7 @@ Market orders are IOC limit orders capped 5% through the mid. TP/SL are reduce-o
 
 ## Journal
 
-The pencil button saves a timestamped note to the open trade on the charted asset, or to a general journal when there is none. The Journal page lists live and paper trades with their notes on a chart and takes further notes on any of them. Notes and trades are served at `GET /api/journal` on the dev server and by the `get_journal` MCP tool; see `specs/journal.md`.
+The pencil button saves a note with its time, chart, account and open positions. The Journal page shows each day as one timeline of notes and trades, live and paper, beside an index of all trades; a trade opens on a chart with the notes written around it and takes further notes. Notes and trades are served at `GET /api/journal` on the dev server and by the `get_journal` MCP tool; see `specs/journal.md`.
 
 ## AI chart overlays
 

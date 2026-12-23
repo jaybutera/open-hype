@@ -188,11 +188,13 @@ const TOOLS = [
   {
     name: 'get_journal',
     description: [
-      'The user\'s trading journal: every perp trade with the notes the user wrote on it, plus the general journal (what they were',
-      'thinking while in no trade), newest first. Works with the chart tab closed; live trades are read from Hyperliquid fills.',
+      'The user\'s trading journal: every perp trade and every note, newest first.',
+      'Notes are raw records: text, time, `chart` (asset and interval on screen), `mode`, and `positions` open at that moment.',
+      'Works with the chart tab closed; live trades are read from Hyperliquid fills.',
       'Each trade is one round trip, flat to flat: side, entry and exit time (ET and ms) and first/last price, size-weighted',
-      'avgEntry/avgExit, maxSize, pnl (before fees), fees, netPnl, its fills, and its notes with their times; `afterExit` marks a',
-      'note added once the trade was over. `exit: null` is a trade still open. Funding is not included. `partial` means the position',
+      'avgEntry/avgExit, maxSize, pnl (before fees), fees, netPnl, its fills, and `noteIds`: the notes written',
+      'while it was open (about any asset), or while flat up to 5 min before or 15 min after it, plus any whose `about` names the',
+      'trade: those were written on its page, maybe days later. `exit: null` is a trade still open. Funding is not included. `partial` means the position',
       'was opened before the first known fill. A `books` row with `error` could not be updated: its trades are as of `syncedAt`.',
       'For the price action around a trade, call get_candles with its times. Notes are the user\'s own words; quote them exactly.',
     ].join(' '),
@@ -201,9 +203,9 @@ const TOOLS = [
       properties: {
         from: { ...WINDOW_TIME, description: 'Only trades open, and notes written, at or after this: UTC ms, ISO-8601 with zone, or "YYYY-MM-DD HH:MM ET".' },
         to: { ...WINDOW_TIME, description: 'Window end, same formats. Default: no end.' },
-        asset: { type: 'string', description: 'Only this asset, e.g. HYPE or xyz:SP500. General notes written on another asset\'s chart are left out.' },
+        asset: { type: 'string', description: 'Only this asset, e.g. HYPE or xyz:SP500. Notes written on another asset\'s chart are left out.' },
         mode: { enum: ['paper', 'live'], description: 'Only trades of this mode. Default: both.' },
-        limit: { type: 'integer', minimum: 1, maximum: 1000, description: 'Most recent trades, and most recent general notes, to return. Default 50 each.' },
+        limit: { type: 'integer', minimum: 1, maximum: 1000, description: 'Most recent trades, and most recent notes, to return. Default 50 each.' },
         fills: { type: 'boolean', description: 'Include each trade\'s fills. Default true.' },
       },
       additionalProperties: false,
@@ -836,15 +838,23 @@ async function callTool(name, args = {}) {
     const { status, json } = await http('GET', `/api/journal?${q}`);
     if (status !== 200) return textResult({ status, ...json }, true);
     const round = n => (n === null ? null : Number(n.toPrecision(10)));
-    const note = (n, exit = null) => ({
+    const note = n => ({
       id: n.id, t: n.timestamp, time: etOf(n.timestamp), text: n.text,
-      ...(exit !== null && n.timestamp > exit ? { afterExit: true } : {}),
+      ...(n.coin ? { chart: n.interval ? `${n.coin} ${n.interval}` : n.coin } : {}),
+      ...(n.book ? { mode: n.book.startsWith('live') ? 'live' : 'paper' } : {}),
+      ...(n.positions ? { positions: n.positions } : {}),
+      ...(n.replay ? { replay: true } : {}),
+      ...(n.tradeId ? { about: n.tradeId } : {}),
     });
-    const clipped = json.trades.length > limit || json.general.length > limit;
+    // A listed trade's notes are always included, also ones the window or the asset filter left out.
+    const trades = json.trades.slice(0, limit);
+    const notes = [...new Map([...json.notes.slice(0, limit), ...trades.flatMap(t => t.notes)].map(n => [n.id, n])).values()]
+      .sort((a, b) => b.timestamp - a.timestamp);
+    const clipped = json.trades.length > limit || json.notes.length > limit;
     return textResult({
       books: json.books.map(b => ({ ...b, syncedAt: b.syncedAt ? etOf(b.syncedAt) : null })),
-      ...(clipped ? { clipped: `only the most recent ${limit} trades and ${limit} general notes; raise limit or set from/to for the rest` } : {}),
-      trades: json.trades.slice(0, limit).map(t => ({
+      ...(clipped ? { clipped: `only the most recent ${limit} trades and ${limit} notes; raise limit or set from/to for the rest` } : {}),
+      trades: trades.map(t => ({
         id: t.id, mode: t.mode, asset: t.coin, side: t.direction, ...(t.partial ? { partial: true } : {}),
         entry: { t: t.entryTime, time: etOf(t.entryTime), px: t.entryPx },
         exit: t.exitTime === null ? null : { t: t.exitTime, time: etOf(t.exitTime), px: t.exitPx },
@@ -853,9 +863,9 @@ async function callTool(name, args = {}) {
         ...(args.fills === false ? {} : {
           fills: t.fills.map(f => ({ t: f.timestamp, time: etOf(f.timestamp), dir: f.dir ?? f.side, size: Number(f.size), px: Number(f.price), pnl: Number(f.realizedPnl), fee: Number(f.fee) })),
         }),
-        notes: t.notes.map(n => note(n, t.exitTime)),
+        noteIds: t.notes.map(n => n.id),
       })),
-      general: json.general.slice(0, limit).map(n => ({ ...note(n), ...(n.coin ? { chart: n.coin } : {}) })),
+      notes: notes.map(note),
     });
   }
   if (name === 'clear_overlays') {

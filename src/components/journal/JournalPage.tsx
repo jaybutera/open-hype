@@ -1,16 +1,24 @@
 import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
-import { usePaperAccountsStore } from '../../store/usePaperAccountsStore.ts';
-import { liveBookId, paperBookId, useJournalStore } from '../../store/useJournalStore.ts';
-import { selectActiveAccount, useWalletStore } from '../../store/useWalletStore.ts';
-import { useSettingsStore } from '../../store/useSettingsStore.ts';
+import { useJournalStore } from '../../store/useJournalStore.ts';
 import { appNow } from '../../services/replay/clock.ts';
+import { dayOf, timelineOf, type TimelineEvent } from '../../services/journal/timeline.ts';
 import type { JournalNote, JournalTrade } from '../../services/journal/types.ts';
 import { JournalChart } from './JournalChart.tsx';
 
+// Times are New York time, like the chart axis.
+const TZ = 'America/New_York';
+
 function fmtTime(ms: number): string {
-  return new Date(ms).toLocaleString([], {
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
-  });
+  return new Date(ms).toLocaleString([], { timeZone: TZ, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function fmtClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString([], { timeZone: TZ, hour: '2-digit', minute: '2-digit' });
+}
+
+/** "YYYY-MM-DD" in words. */
+function fmtDay(day: string): string {
+  return new Date(`${day}T12:00:00Z`).toLocaleDateString([], { timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
 }
 
 function fmtDuration(start: number, end: number | null): string {
@@ -24,18 +32,12 @@ function fmtDuration(start: number, end: number | null): string {
 }
 
 const POLL_MS = 10_000;
-/** Trades offered in a note's "move to" list. */
-const MOVE_TARGETS = 50;
-
-function tradeLabel(t: JournalTrade): string {
-  return `${t.coin} ${t.direction} ${fmtTime(t.entryTime)}`;
-}
+const fmtPx = (n: number) => String(parseFloat(n.toPrecision(8)));
+const fmtPnl = (n: number) => `${n >= 0 ? '+' : ''}${n.toFixed(2)}`;
+const pnlColor = (n: number) => (n >= 0 ? 'var(--up)' : 'var(--down)');
 
 export function JournalPage() {
-  const { books, trades: allTrades, general, loaded, error, refresh } = useJournalStore();
-  const mode = useSettingsStore(s => s.mode);
-  const address = useWalletStore(selectActiveAccount);
-  const paperId = usePaperAccountsStore(s => s.activeAccountId);
+  const { books, trades: allTrades, notes: allNotes, loaded, error, refresh } = useJournalStore();
 
   useEffect(() => {
     void refresh();
@@ -43,16 +45,17 @@ export function JournalPage() {
     return () => clearInterval(id);
   }, [refresh]);
 
-  // Until one is picked, follow the account being traded.
-  const [picked, setPicked] = useState<string | null>(null);
-  const current = mode === 'live' ? (address ? liveBookId(address) : '') : paperBookId(paperId);
-  const bookId = picked ?? (books.some(b => b.id === current) ? current : '');
+  const [bookId, setBookId] = useState('');
   const trades = useMemo(() => allTrades.filter(t => !bookId || t.book === bookId), [allTrades, bookId]);
+  const notes = useMemo(() => allNotes.filter(n => !bookId || !n.book || n.book === bookId), [allNotes, bookId]);
   const stale = books.filter(b => b.error && (!bookId || b.id === bookId));
 
-  // null shows the general journal
+  // No selected trade shows the day; null is today, also when midnight passes.
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [day, setDay] = useState<string | null>(null);
   const selected = allTrades.find(w => w.id === selectedId) ?? null;
+  const showDay = (d: string) => { setDay(d === dayOf(appNow()) ? null : d); setSelectedId(null); };
+  const openTrade = (t: JournalTrade) => { showDay(dayOf(t.entryTime)); setSelectedId(t.id); };
 
   return (
     <div style={{ height: '100%', overflow: 'hidden', background: '#0d1117', color: '#e1e4e8', display: 'flex', flexDirection: 'column' }}>
@@ -67,7 +70,7 @@ export function JournalPage() {
           PnL
         </a>
         <span style={{ fontWeight: 800, fontSize: 16, color: '#3861fb' }}>Journal</span>
-        <select aria-label="Account" value={bookId} onChange={e => setPicked(e.target.value)} style={selectStyle}>
+        <select aria-label="Account" value={bookId} onChange={e => setBookId(e.target.value)} style={selectStyle}>
           <option value="">All accounts</option>
           {books.map(b => <option key={b.id} value={b.id}>{b.mode === 'paper' ? `Paper: ${b.name}` : b.name}</option>)}
         </select>
@@ -78,7 +81,7 @@ export function JournalPage() {
           </span>
         ))}
         <span style={{ fontSize: 12, color: '#8a8f98', marginLeft: 'auto' }}>
-          {trades.length} trades · {general.length + trades.reduce((n, t) => n + t.notes.length, 0)} notes
+          {trades.length} trades · {notes.length} notes
         </span>
       </div>
 
@@ -88,18 +91,14 @@ export function JournalPage() {
           overflowY: 'auto',
         }}>
           <div
-            onClick={() => setSelectedId(null)}
+            onClick={() => showDay(dayOf(appNow()))}
             style={{
-              padding: '12px 14px', borderBottom: '2px solid #2a2f3e', cursor: 'pointer',
+              padding: '12px 14px', borderBottom: '2px solid #2a2f3e', cursor: 'pointer', fontWeight: 700, fontSize: 13,
               background: selected ? 'transparent' : '#1a1f2e',
               borderLeft: `3px solid ${selected ? 'transparent' : '#3861fb'}`,
             }}
           >
-            <div style={{ fontWeight: 700, fontSize: 13 }}>General journal</div>
-            <div style={{ fontSize: 11, color: '#8a8f98', marginTop: 3 }}>
-              {general.length} note{general.length !== 1 ? 's' : ''}
-              {general.length > 0 && ` · last ${fmtTime(general[0].timestamp)}`}
-            </div>
+            Today
           </div>
           {trades.length === 0 && (
             <div style={{ padding: 16, color: '#8a8f98', fontSize: 13 }}>
@@ -112,7 +111,7 @@ export function JournalPage() {
             return (
               <div
                 key={w.id}
-                onClick={() => setSelectedId(w.id)}
+                onClick={() => openTrade(w)}
                 style={{
                   padding: '10px 14px',
                   borderBottom: '1px solid #1a1f2e',
@@ -127,6 +126,7 @@ export function JournalPage() {
                     <span style={{ color: w.direction === 'long' ? 'var(--up)' : 'var(--down)', fontSize: 11 }}>
                       {w.direction.toUpperCase()}
                     </span>
+                    {w.mode === 'paper' && <span style={tagStyle}>PAPER</span>}
                   </span>
                   <span style={{ color: pnlColor, fontWeight: 700, fontSize: 13 }}>
                     {w.realizedPnl >= 0 ? '+' : ''}{w.realizedPnl.toFixed(2)}
@@ -143,39 +143,85 @@ export function JournalPage() {
               </div>
             );
           })}
-
         </div>
 
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
           {selected
-            ? <TradeDetail key={selected.id} trade={selected} trades={trades} />
-            : <GeneralJournal notes={general} trades={trades} />}
+            ? <TradeDetail key={selected.id} trade={selected} onBack={() => setSelectedId(null)} backTo={day} />
+            : <DayTimeline day={day} trades={trades} notes={notes} onDay={showDay} onTrade={t => setSelectedId(t.id)} />}
         </div>
       </div>
     </div>
   );
 }
 
-function GeneralJournal({ notes, trades }: { notes: JournalNote[]; trades: JournalTrade[] }) {
-  const day = (n: JournalNote) => new Date(n.timestamp).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+function DayTimeline({ day, trades, notes, onDay, onTrade }: {
+  day: string | null;
+  trades: JournalTrade[];
+  notes: JournalNote[];
+  onDay: (day: string) => void;
+  onTrade: (t: JournalTrade) => void;
+}) {
+  const today = dayOf(appNow());
+  const shown = day ?? today;
+  const byDay = useMemo(() => {
+    const m = new Map<string, TimelineEvent[]>();
+    for (const e of timelineOf(trades, notes)) {
+      const d = dayOf(e.t);
+      const list = m.get(d);
+      if (list) list.push(e); else m.set(d, [e]);
+    }
+    return m;
+  }, [trades, notes]);
+  const events = byDay.get(shown) ?? [];
+  // The arrows skip days with nothing on them.
+  const days = [...new Set([...byDay.keys(), today])].sort();
+  const prev = days.filter(d => d < shown).pop();
+  const next = days.find(d => d > shown);
+
+  const closed = events.flatMap(e => (e.kind === 'close' ? [e.trade] : []));
+  const totals = (['live', 'paper'] as const).flatMap(mode => {
+    const of = closed.filter(t => t.mode === mode);
+    return of.length ? [{ mode, count: of.length, pnl: of.reduce((n, t) => n + t.realizedPnl, 0) }] : [];
+  });
+
   return (
-    <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px 16px' }}>
-      <Composer placeholder="What are you thinking?" />
-      {notes.map((n, i) => (
-        <div key={n.id}>
-          {(i === 0 || day(notes[i - 1]) !== day(n)) && (
-            <div style={{ fontSize: 11, fontWeight: 700, color: '#8a8f98', margin: '14px 0 8px' }}>{day(n)}</div>
-          )}
-          <NoteCard note={n} trades={trades} />
-        </div>
-      ))}
-    </div>
+    <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', borderBottom: '1px solid #1a1f2e', flexShrink: 0 }}>
+        <button aria-label="Previous day" disabled={!prev} onClick={() => prev && onDay(prev)} style={{ ...arrowBtn, opacity: prev ? 1 : 0.3 }}>&lsaquo;</button>
+        <button aria-label="Next day" disabled={!next} onClick={() => next && onDay(next)} style={{ ...arrowBtn, opacity: next ? 1 : 0.3 }}>&rsaquo;</button>
+        <span style={{ fontWeight: 700, fontSize: 14 }}>{fmtDay(shown)}</span>
+        <span style={{ marginLeft: 'auto', display: 'flex', gap: 14, fontSize: 12, color: '#8a8f98' }}>
+          {totals.map(x => (
+            <span key={x.mode}>
+              {x.count} {x.mode} closed <span style={{ color: pnlColor(x.pnl), fontWeight: 700 }}>{fmtPnl(x.pnl)}</span>
+            </span>
+          ))}
+        </span>
+      </div>
+      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px 16px' }}>
+        {events.length === 0 && <div style={{ fontSize: 13, color: '#8a8f98', marginBottom: 12 }}>Nothing yet.</div>}
+        <Events events={events} trades={trades} onTrade={onTrade} />
+        {shown === today && <Composer placeholder="What are you thinking?" />}
+      </div>
+    </>
   );
 }
 
-function TradeDetail({ trade, trades }: { trade: JournalTrade; trades: JournalTrade[] }) {
+function TradeDetail({ trade, onBack, backTo }: { trade: JournalTrade; onBack: () => void; backTo: string | null }) {
+  const events = useMemo(() => timelineOf([trade], trade.notes), [trade]);
   return (
     <>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '8px 16px', borderBottom: '1px solid #1a1f2e', flexShrink: 0, fontSize: 12, color: '#8a8f98' }}>
+        <button onClick={onBack} style={{ ...iconBtn, color: '#3861fb', fontSize: 12, fontWeight: 600 }}>
+          &larr; {backTo ? fmtDay(backTo) : 'Today'}
+        </button>
+        <span>
+          {trade.coin} {trade.direction.toUpperCase()} · {fmtDuration(trade.entryTime, trade.exitTime)}
+          {` · size ${fmtPx(trade.maxSize)} · fees ${trade.fees.toFixed(2)}`}
+          {trade.partial ? ' · opened before the first known fill' : ''}
+        </span>
+      </div>
       <div style={{ flex: 1, minHeight: 320 }}>
         <JournalChart trade={trade} />
       </div>
@@ -183,21 +229,55 @@ function TradeDetail({ trade, trades }: { trade: JournalTrade; trades: JournalTr
         maxHeight: '45%', flexShrink: 0, overflowY: 'auto', borderTop: '1px solid #1a1f2e',
         padding: '12px 16px',
       }}>
-        <div style={{ fontSize: 12, color: '#8a8f98', marginBottom: 10 }}>
-          {trade.coin} {trade.direction.toUpperCase()} · {trade.partial ? 'first known fill' : 'entry'} {fmtTime(trade.entryTime)}
-          {trade.exitTime !== null ? ` · exit ${fmtTime(trade.exitTime)}` : ' · still open'}
-          {` · size ${trade.maxSize} · fees ${trade.fees.toFixed(2)}`}
-        </div>
-        {trade.notes.map(n => (
-          <NoteCard key={n.id} note={n} trades={trades} trade={trade} />
-        ))}
+        <Events events={events} trades={[trade]} dates />
         <Composer tradeId={trade.id} placeholder="Add a note to this trade" />
       </div>
     </>
   );
 }
 
-/** Writes to the given trade, or to the general journal without one. */
+function Events({ events, trades, onTrade, dates }: {
+  events: TimelineEvent[];
+  trades: JournalTrade[];
+  onTrade?: (t: JournalTrade) => void;
+  /** Show the date with the time, for events that span days. */
+  dates?: boolean;
+}) {
+  return (
+    <>
+      {events.map(e => (
+        <div key={e.kind === 'note' ? e.note.id : `${e.kind}:${e.trade.id}`} style={{ display: 'flex', gap: 12, marginBottom: 8 }}>
+          <span style={{ width: dates ? 110 : 62, flexShrink: 0, fontSize: 11, color: '#8a8f98', paddingTop: 8 }}>
+            {dates ? fmtTime(e.t) : fmtClock(e.t)}
+          </span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            {e.kind === 'note'
+              ? <NoteCard note={e.note} about={onTrade && trades.find(t => t.id === e.note.tradeId)} onTrade={onTrade} />
+              : <TradeRow kind={e.kind} trade={e.trade} onTrade={onTrade} />}
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function TradeRow({ kind, trade: t, onTrade }: { kind: 'open' | 'close'; trade: JournalTrade; onTrade?: (t: JournalTrade) => void }) {
+  const dir = t.direction === 'long' ? 'var(--up)' : 'var(--down)';
+  const px = kind === 'open' ? t.avgEntryPx : t.avgExitPx;
+  return (
+    <div
+      onClick={() => onTrade?.(t)}
+      style={{ padding: '7px 10px', fontSize: 13, borderLeft: `3px solid ${dir}`, background: '#10151d', cursor: onTrade ? 'pointer' : 'default' }}
+    >
+      {kind === 'open' ? 'Opened' : 'Closed'} <b>{t.coin}</b> <span style={{ color: dir }}>{t.direction}</span>
+      {px !== null && <span style={{ color: '#8a8f98' }}> @ {fmtPx(px)}{t.fills.length > 2 ? ' avg' : ''}</span>}
+      {t.mode === 'paper' && <span style={tagStyle}>PAPER</span>}
+      {kind === 'close' && <span style={{ float: 'right', fontWeight: 700, color: pnlColor(t.realizedPnl) }}>{fmtPnl(t.realizedPnl)}</span>}
+    </div>
+  );
+}
+
+/** Writes a note for now; with a trade, linked to it. */
 function Composer({ tradeId, placeholder }: { tradeId?: string; placeholder: string }) {
   const add = useJournalStore(s => s.add);
   const [text, setText] = useState('');
@@ -218,7 +298,7 @@ function Composer({ tradeId, placeholder }: { tradeId?: string; placeholder: str
     setSaving(true);
     setError(null);
     try {
-      await add({ text, timestamp: appNow(), ...(tradeId ? { tradeId } : { scope: 'general' as const }) });
+      await add(text, tradeId);
       setText('');
     } catch (e) {
       setError(`Not saved: ${(e as Error).message}`);
@@ -257,7 +337,12 @@ function Composer({ tradeId, placeholder }: { tradeId?: string; placeholder: str
   );
 }
 
-function NoteCard({ note, trades, trade }: { note: JournalNote; trades: JournalTrade[]; trade?: JournalTrade }) {
+function NoteCard({ note, about, onTrade }: {
+  note: JournalNote;
+  /** The trade it was written on, where that is not already clear. */
+  about?: JournalTrade;
+  onTrade?: (t: JournalTrade) => void;
+}) {
   const edit = useJournalStore(s => s.edit);
   const remove = useJournalStore(s => s.remove);
   const [editing, setEditing] = useState(false);
@@ -268,56 +353,41 @@ function NoteCard({ note, trades, trade }: { note: JournalNote; trades: JournalT
     setError(null);
     try { await p; done?.(); } catch (e) { setError((e as Error).message); }
   };
-  const after = trade && trade.exitTime !== null && note.timestamp > trade.exitTime;
 
   return (
-    <div style={{
-      background: '#141820', border: '1px solid #1a1f2e',
-      padding: '8px 10px', marginBottom: 8,
-    }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-        <span style={{ fontSize: 11, color: '#8a8f98' }}>
-          {fmtTime(note.timestamp)}{!trade && note.coin ? ` · ${note.coin}` : ''}{after ? ' · after exit' : ''}
-        </span>
-        <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          <select
-            aria-label="Move note"
-            value=""
-            onChange={e => void run(edit(note.id, { tradeId: e.target.value === 'general' ? null : e.target.value }))}
-            style={{ ...iconBtn, width: 64 }}
-          >
-            <option value="" disabled>move to</option>
-            {trade && <option value="general">General journal</option>}
-            {trades.filter(t => t.id !== trade?.id).slice(0, MOVE_TARGETS).map(t => (
-              <option key={t.id} value={t.id}>{tradeLabel(t)}</option>
-            ))}
-          </select>
-          {!editing && (
-            <button onClick={() => { setDraft(note.text); setEditing(true); }} style={iconBtn}>edit</button>
-          )}
-          <button onClick={() => void run(remove(note.id))} style={{ ...iconBtn, color: 'var(--down)' }}>delete</button>
-        </span>
-      </div>
+    <div style={{ background: '#141820', border: '1px solid #1a1f2e', padding: '6px 10px' }}>
       {editing ? (
         <div>
           <textarea value={draft} onChange={e => setDraft(e.target.value)} autoFocus style={{ ...areaStyle, minHeight: 60 }} />
           <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
-            <button
-              onClick={() => void run(edit(note.id, { text: draft }), () => setEditing(false))}
-              style={{ ...iconBtn, color: 'var(--up)' }}
-            >
-              save
-            </button>
+            <button onClick={() => void run(edit(note.id, { text: draft }), () => setEditing(false))} style={{ ...iconBtn, color: 'var(--up)' }}>save</button>
             <button onClick={() => setEditing(false)} style={iconBtn}>cancel</button>
           </div>
         </div>
       ) : (
-        <div style={{ fontSize: 13, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.45 }}>{note.text}</div>
+        <div style={{ display: 'flex', gap: 12 }}>
+          <div style={{ flex: 1, minWidth: 0, fontSize: 13, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.45 }}>{note.text}</div>
+          <span style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexShrink: 0, fontSize: 11, color: '#8a8f98' }}>
+            {about
+              ? <button onClick={() => onTrade?.(about)} style={{ ...iconBtn, color: '#3861fb' }}>on {about.coin} {about.direction}, {fmtTime(about.entryTime)}</button>
+              : note.coin && !note.tradeId && <span>{note.coin}{note.interval ? ` ${note.interval}` : ''}</span>}
+            <button onClick={() => { setDraft(note.text); setEditing(true); }} style={iconBtn}>edit</button>
+            <button onClick={() => void run(remove(note.id))} style={{ ...iconBtn, color: 'var(--down)' }}>delete</button>
+          </span>
+        </div>
       )}
       {error && <div style={{ fontSize: 11, color: 'var(--down)', marginTop: 4 }}>{error}</div>}
     </div>
   );
 }
+
+const tagStyle: React.CSSProperties = {
+  marginLeft: 6, padding: '0 4px', fontSize: 9, fontWeight: 700, color: '#8a8f98', border: '1px solid #2a2f3e',
+};
+
+const arrowBtn: React.CSSProperties = {
+  background: '#141820', border: '1px solid #2a2f3e', color: '#e1e4e8', width: 26, height: 24, fontSize: 16, lineHeight: '18px', cursor: 'pointer', padding: 0,
+};
 
 const areaStyle: React.CSSProperties = {
   width: '100%', background: '#0d1117', color: '#e1e4e8',

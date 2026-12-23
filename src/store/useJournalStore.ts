@@ -3,6 +3,11 @@ import { NETWORK } from '../services/hl/network.ts';
 import type { JournalNote, JournalTrade, JournalView } from '../services/journal/types.ts';
 import { accountVersion, clientId, getRevs, setRev } from '../services/journal/accountSync.ts';
 import { useSettingsStore } from './useSettingsStore.ts';
+import { useAccountStore } from './useAccountStore.ts';
+import { useLiveAccountStore } from './useLiveAccountStore.ts';
+import { useMarketStore } from './useMarketStore.ts';
+import { useReplayStore } from './useReplayStore.ts';
+import { appNow } from '../services/replay/clock.ts';
 import { usePaperAccountsStore } from './usePaperAccountsStore.ts';
 import { selectActiveAccount, useWalletStore } from './useWalletStore.ts';
 
@@ -12,13 +17,23 @@ export const paperBookId = (accountId: string) => `paper:${accountId}`;
 export const liveBookId = (address: string) =>
   `${NETWORK === 'testnet' ? 'live-testnet' : 'live'}:${address.toLowerCase()}`;
 
-interface NewNote {
-  text: string;
-  timestamp: number;
-  coin?: string;
-  book?: string;
-  tradeId?: string;
-  scope?: 'general' | 'trade';
+/** Everything the app knows at this moment that a note should carry. */
+function noteContext(): Omit<JournalNote, 'id' | 'text'> {
+  const market = useMarketStore.getState();
+  const pane = market.panes[market.activePaneId] ?? market.panes.primary;
+  const live = useSettingsStore.getState().mode === 'live';
+  const { user, positions } = useLiveAccountStore.getState();
+  const book = live ? (user ? liveBookId(user) : undefined) : paperBookId(usePaperAccountsStore.getState().activeAccountId);
+  const held = live
+    ? positions.map(p => ({ coin: p.coin, szi: p.szi, entryPx: p.entryPx }))
+    : useAccountStore.getState().paperPositions.map(p => ({ coin: p.coin, szi: Number(p.szi), entryPx: Number(p.entryPx) }));
+  return {
+    timestamp: appNow(), coin: pane?.asset, interval: pane?.interval, book,
+    positions: held.filter(p => p.szi !== 0).map(p => ({
+      coin: p.coin, side: p.szi > 0 ? 'long' as const : 'short' as const, size: Math.abs(p.szi), entryPx: p.entryPx,
+    })),
+    ...(useReplayStore.getState().active ? { replay: true } : {}),
+  };
 }
 
 interface JournalStore extends JournalView {
@@ -26,7 +41,7 @@ interface JournalStore extends JournalView {
   error: string | null;
   refresh: () => Promise<void>;
   /** These reject when the server did not save, so the caller can keep the text. */
-  add: (note: NewNote) => Promise<void>;
+  add: (text: string, tradeId?: string) => Promise<void>;
   edit: (id: string, patch: { text?: string; tradeId?: string | null }) => Promise<void>;
   remove: (id: string) => Promise<void>;
 }
@@ -67,18 +82,18 @@ export const useJournalStore = create<JournalStore>((set, get) => {
     await get().refresh();
   };
   return {
-    books: [], trades: [], general: [] as JournalNote[], loaded: false, error: null,
+    books: [], trades: [], notes: [] as JournalNote[], loaded: false, error: null,
     refresh: async () => {
       const mine = ++seq;
       try {
         const v = await call('GET', '') as JournalView;
         // A slower, older answer must not undo a newer one.
-        if (mine === seq) set({ books: v.books, trades: reuseTrades(get().trades, v.trades), general: v.general, loaded: true, error: null });
+        if (mine === seq) set({ books: v.books, trades: reuseTrades(get().trades, v.trades), notes: v.notes, loaded: true, error: null });
       } catch (e) {
         if (mine === seq) set({ error: (e as Error).message });
       }
     },
-    add: note => change('POST', '/notes', note),
+    add: (text, tradeId) => change('POST', '/notes', { ...noteContext(), text, ...(tradeId ? { tradeId } : {}) }),
     edit: (id, patch) => change('PATCH', `/notes?id=${encodeURIComponent(id)}`, patch),
     remove: id => change('DELETE', `/notes?id=${encodeURIComponent(id)}`),
   };

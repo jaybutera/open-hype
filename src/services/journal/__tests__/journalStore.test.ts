@@ -72,31 +72,49 @@ describe('notes', () => {
   const second = `${LIVE}/HYPE@10000`;
   const notesOf = (s: JournalStore, id: string) => s.view().trades.find(t => t.id === id)!.notes.map(n => n.text);
 
-  it('a general note stays general even while a trade on its coin is open', async () => {
-    const s = await withTrades();
-    s.add({ text: ' flat thoughts ', coin: 'HYPE', timestamp: 12_000 });
-    expect(s.view().general.map(n => n.text)).toEqual(['flat thoughts']);
-    expect(notesOf(s, second)).toEqual([]);
+  const MIN = 60_000;
+  /** Long 100m to 200m, then an open one from 210m. */
+  async function spaced() {
+    exchange = [raw(100 * MIN, 'B', '1', '0'), raw(200 * MIN, 'A', '1', '1'), raw(210 * MIN, 'B', '1', '0')];
+    const s = open();
+    s.sync({ mode: 'live', address: ADDR });
+    await s.refreshLive();
+    return s;
+  }
+
+  it('shows a note with the trade open at its time, whatever asset it is about', async () => {
+    const s = await spaced();
+    s.add({ text: 'btc heavy', coin: 'BTC', book: LIVE, timestamp: 150 * MIN });
+    s.add({ text: 'paper thought', coin: 'HYPE', book: 'paper:x', timestamp: 150 * MIN });
+    expect(notesOf(s, `${LIVE}/HYPE@${100 * MIN}`)).toEqual(['btc heavy']);
+    expect(s.view().notes).toHaveLength(2);
   });
 
-  it('a trade note goes to the trade open at its time, also when saved just after the exit', async () => {
-    const s = await withTrades();
-    s.add({ text: 'late', scope: 'trade', book: LIVE, coin: 'HYPE', timestamp: 2100 });
-    s.add({ text: 'now', scope: 'trade', book: LIVE, coin: 'HYPE', timestamp: 11_000 });
-    expect(notesOf(s, first)).toEqual(['late']);
-    expect(notesOf(s, second)).toEqual(['now']);
+  it('while flat, shows it with the trade just closed or about to open', async () => {
+    const s = await spaced();
+    const [a, b] = [`${LIVE}/HYPE@${100 * MIN}`, `${LIVE}/HYPE@${210 * MIN}`];
+    for (const m of [94, 96, 203, 206, 211]) s.add({ text: String(m), book: LIVE, timestamp: m * MIN });
+    expect(notesOf(s, a)).toEqual(['96', '203', '206']);
+    expect(notesOf(s, b)).toEqual(['206', '211']);
   });
 
-  it('adds to a closed trade by id, moves, edits and deletes, and keeps it all on disk', async () => {
+  it('keeps the context of a note and rejects a broken one', async () => {
+    const s = await spaced();
+    const positions = [{ coin: 'HYPE', side: 'long', size: 1, entryPx: 65 }];
+    s.add({ text: 'x', coin: 'BTC', interval: '5m', book: LIVE, positions, timestamp: 1 });
+    expect(open().view().notes[0]).toMatchObject({ coin: 'BTC', interval: '5m', book: LIVE, positions });
+    expect(() => s.add({ text: 'x', positions: [{ coin: 1 }] })).toThrow('positions');
+  });
+
+  it('a note written on a trade stays on that trade only, and can be edited, unlinked and deleted', async () => {
     const s = await withTrades();
-    const n = s.add({ text: 'hindsight', tradeId: first, timestamp: 99_000 });
+    const n = s.add({ text: 'hindsight', tradeId: first, book: LIVE, timestamp: 99_000 });
     expect(notesOf(s, first)).toEqual(['hindsight']);
-    s.edit(n.id, { tradeId: null });
-    expect(s.view().general).toHaveLength(1);
-    s.edit(n.id, { tradeId: second, text: 'moved' });
-    expect(notesOf(open(), second)).toEqual(['moved']);
+    expect(notesOf(s, second)).toEqual([]);
+    s.edit(n.id, { tradeId: null, text: 'by time' });
+    expect(notesOf(open(), second)).toEqual(['by time']);
     s.remove(n.id);
-    expect(notesOf(open(), second)).toEqual([]);
+    expect(open().view().notes).toEqual([]);
   });
 
   it('refuses empty text and unknown trades', async () => {
@@ -106,20 +124,18 @@ describe('notes', () => {
     expect(s.edit('nope', { text: 'x' })).toBeNull();
   });
 
-  it('imports old notes once, keeps them on the paper trade they were on, and does not bring back a deleted one', async () => {
+  it('imports old notes once on their own account, and does not bring back a deleted one', async () => {
     const s = await withTrades();
     const paper = {
-      mode: 'paper', id: 'pa', name: 'Default', fills: [paperFill('p1', 1400, 'buy'), paperFill('p2', 3500, 'sell')],
-      notes: [{ id: 'a', timestamp: 1500, text: 'both open', coin: 'HYPE' }, { id: 'd', timestamp: 1200, text: 'live only', coin: 'HYPE' }, { id: 'b', timestamp: 3000, text: 'paper one', coin: 'HYPE' }, { id: 'c', timestamp: 100, text: 'flat', coin: 'HYPE' }],
+      mode: 'paper', id: 'pa', name: 'Default', fills: [paperFill('p1', 1400, 'buy')],
+      notes: [{ id: 'a', timestamp: 1500, text: 'one', coin: 'HYPE' }, { id: 'b', timestamp: 3000, text: 'two', coin: 'HYPE' }],
     };
     s.sync(paper);
-    expect(notesOf(s, first)).toEqual(['live only']);
-    expect(notesOf(s, 'paper:pa/HYPE@1400')).toEqual(['both open', 'paper one']);
-    expect(s.view().general.map(n => n.text)).toEqual(['flat']);
+    expect(notesOf(s, first)).toEqual([]);
+    expect(notesOf(s, 'paper:pa/HYPE@1400')).toEqual(['one', 'two']);
     s.remove('b');
-    s.sync(paper);
-    expect(notesOf(s, 'paper:pa/HYPE@1400')).toEqual(['both open']);
-    expect(s.view().general).toHaveLength(1);
+    s.sync({ ...paper, client: '' });
+    expect(notesOf(s, 'paper:pa/HYPE@1400')).toEqual(['one']);
   });
 
   it('sets an unreadable file aside instead of overwriting it', () => {
@@ -134,7 +150,7 @@ describe('notes', () => {
     s.add({ text: 'g', timestamp: 7000 });
     const v = filterJournal(s.view(), { from: 4000, to: 6000 });
     expect(v.trades.map(t => t.id)).toEqual([first]);
-    expect(v.general).toEqual([]);
+    expect(v.notes.map(n => n.text)).toEqual(['review']);
     expect(filterJournal(s.view(), { mode: 'paper' }).trades).toEqual([]);
   });
 });
