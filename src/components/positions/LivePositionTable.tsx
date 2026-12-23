@@ -7,6 +7,7 @@ import {
   cancelLiveOrders, closeLivePosition, placeLivePositionTrigger, type LiveResult,
 } from '../../services/hl/liveTrader.ts';
 import { ChaseButton } from './ChaseButton.tsx';
+import { useRemembered } from '../../hooks/useRemembered.ts';
 import { isLiveLimitTp } from '../../services/tpOrder.ts';
 
 const th = { padding: '6px 8px', textAlign: 'right' as const };
@@ -37,7 +38,8 @@ function TriggerInput({ pos, run }: { pos: LivePosition; run: (f: () => Promise<
   );
 }
 
-type Tab = 'positions' | 'history' | 'balances';
+const TABS = ['positions', 'history', 'balances'] as const;
+type Tab = typeof TABS[number];
 const HISTORY_PAGE = 200;
 
 // Aggregated fills carry a volume-weighted price with float noise; show what a price ladder would.
@@ -159,7 +161,7 @@ export function LivePositionTable() {
   const {
     positions, openOrders, fills, fillsLoaded, accountValue, perpValue, spotValue, unified, withdrawable, marginUsed, lastSync, syncError,
   } = useLiveAccountStore();
-  const [tab, setTab] = useState<Tab>('positions');
+  const [tab, setTab] = useRemembered<Tab>('hl-positions-tab', 'positions', t => TABS.includes(t));
   const allMids = useMarketStore(s => s.allMids);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<LiveResult | null>(null);

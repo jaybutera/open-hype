@@ -1,14 +1,5 @@
-import { useState, type ReactNode } from 'react';
-
-const COLLAPSED_KEY = 'hl-right-collapsed';
-
-function loadCollapsed(): boolean {
-  try { return localStorage.getItem(COLLAPSED_KEY) === '1'; } catch { return false; }
-}
-
-function saveCollapsed(v: boolean) {
-  try { localStorage.setItem(COLLAPSED_KEY, v ? '1' : '0'); } catch {}
-}
+import type { ReactNode } from 'react';
+import { useRemembered } from '../../hooks/useRemembered.ts';
 
 const stripStyle = {
   width: 16,
@@ -35,8 +26,8 @@ const buttonStyle = {
 
 /** Right-hand dock with a thin strip on its left edge that collapses it to that strip; the state is remembered across reloads. Collapsed children stay mounted. */
 export function CollapsibleSide({ children }: { children: ReactNode }) {
-  const [collapsed, setCollapsed] = useState(loadCollapsed);
-  const toggle = () => setCollapsed(c => { saveCollapsed(!c); return !c; });
+  const [collapsed, setCollapsed] = useRemembered('hl-right-collapsed', false);
+  const toggle = () => setCollapsed(c => !c);
 
   return (
     <div data-testid="right-panel" data-collapsed={collapsed ? '1' : '0'} style={{ display: 'flex', flexShrink: 0, minHeight: 0 }}>

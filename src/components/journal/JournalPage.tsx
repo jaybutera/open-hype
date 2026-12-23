@@ -4,6 +4,7 @@ import { appNow } from '../../services/replay/clock.ts';
 import { dayOf, daysOf, timelineOf, type TimelineDay, type TimelineEvent } from '../../services/journal/timeline.ts';
 import type { JournalNote, JournalTrade } from '../../services/journal/types.ts';
 import { JournalChart } from './JournalChart.tsx';
+import { useRemembered } from '../../hooks/useRemembered.ts';
 
 // Times are New York time, like the chart axis.
 const TZ = 'America/New_York';
@@ -47,7 +48,9 @@ export function JournalPage() {
     return () => clearInterval(id);
   }, [refresh]);
 
-  const [bookId, setBookId] = useState('');
+  const [pickedBook, setBookId] = useRemembered('hl-journal-book', '');
+  // An account that is gone (deleted paper account) reads as all accounts.
+  const bookId = books.some(b => b.id === pickedBook) ? pickedBook : '';
   const trades = useMemo(() => allTrades.filter(t => !bookId || t.book === bookId), [allTrades, bookId]);
   const notes = useMemo(() => allNotes.filter(n => !bookId || !n.book || n.book === bookId), [allNotes, bookId]);
   const stale = books.filter(b => b.error && (!bookId || b.id === bookId));
