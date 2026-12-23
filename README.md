@@ -27,6 +27,10 @@ Never paste a seed phrase into this or any site.
 
 Market orders are IOC limit orders capped 5% through the mid. TP/SL are reduce-only market triggers. Orders under $10 notional are rejected before signing (exchange minimum).
 
+## Journal
+
+The pencil button saves a timestamped note to the open trade on the charted asset, or to a general journal when there is none. The Journal page lists live and paper trades with their notes on a chart and takes further notes on any of them. Notes and trades are served at `GET /api/journal` on the dev server and by the `get_journal` MCP tool; see `specs/journal.md`.
+
 ## AI chart overlays
 
 Claude Code can read the chart you have open and draw on it. There is no chat panel and no API key in the app: the `hl-chart` MCP server in `scripts/hl-chart-mcp.mjs` (registered in `.mcp.json`) calls two routes on the Vite dev server, `GET /api/ai/view` and `POST /api/ai/overlays`.

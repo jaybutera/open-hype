@@ -1,6 +1,10 @@
-import { useState, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { usePaperAccountsStore } from '../../store/usePaperAccountsStore.ts';
-import { buildTradeWindows, attachNotes, type TradeWindow } from '../../services/journal/tradeWindows.ts';
+import { liveBookId, paperBookId, useJournalStore } from '../../store/useJournalStore.ts';
+import { selectActiveAccount, useWalletStore } from '../../store/useWalletStore.ts';
+import { useSettingsStore } from '../../store/useSettingsStore.ts';
+import { appNow } from '../../services/replay/clock.ts';
+import type { JournalNote, JournalTrade } from '../../services/journal/types.ts';
 import { JournalChart } from './JournalChart.tsx';
 
 function fmtTime(ms: number): string {
@@ -19,26 +23,39 @@ function fmtDuration(start: number, end: number | null): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
+const POLL_MS = 10_000;
+/** Trades offered in a note's "move to" list. */
+const MOVE_TARGETS = 50;
+
+function tradeLabel(t: JournalTrade): string {
+  return `${t.coin} ${t.direction} ${fmtTime(t.entryTime)}`;
+}
+
 export function JournalPage() {
-  const account = usePaperAccountsStore(s => s.getActiveAccount());
-  const editJournalEntry = usePaperAccountsStore(s => s.editJournalEntry);
-  const deleteJournalEntry = usePaperAccountsStore(s => s.deleteJournalEntry);
+  const { books, trades: allTrades, general, loaded, error, refresh } = useJournalStore();
+  const mode = useSettingsStore(s => s.mode);
+  const address = useWalletStore(selectActiveAccount);
+  const paperId = usePaperAccountsStore(s => s.activeAccountId);
 
-  const fills = account.fills;
-  const notes = account.journalEntries ?? [];
+  useEffect(() => {
+    void refresh();
+    const id = setInterval(() => { if (!document.hidden) void refresh(); }, POLL_MS);
+    return () => clearInterval(id);
+  }, [refresh]);
 
-  const { windows, looseNotes } = useMemo(() => {
-    const ws = buildTradeWindows(fills);
-    ws.sort((a, b) => b.entryTime - a.entryTime); // newest first
-    return attachNotes(ws, notes);
-  }, [fills, notes]);
+  // Until one is picked, follow the account being traded.
+  const [picked, setPicked] = useState<string | null>(null);
+  const current = mode === 'live' ? (address ? liveBookId(address) : '') : paperBookId(paperId);
+  const bookId = picked ?? (books.some(b => b.id === current) ? current : '');
+  const trades = useMemo(() => allTrades.filter(t => !bookId || t.book === bookId), [allTrades, bookId]);
+  const stale = books.filter(b => b.error && (!bookId || b.id === bookId));
 
+  // null shows the general journal
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = windows.find(w => w.id === selectedId) ?? null;
+  const selected = allTrades.find(w => w.id === selectedId) ?? null;
 
   return (
-    <div style={{ height: '100%', overflowY: 'auto', overflowX: 'hidden', background: '#0d1117', color: '#e1e4e8', display: 'flex', flexDirection: 'column' }}>
-      {/* Top bar */}
+    <div style={{ height: '100%', overflow: 'hidden', background: '#0d1117', color: '#e1e4e8', display: 'flex', flexDirection: 'column' }}>
       <div style={{
         display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px',
         borderBottom: '1px solid #1a1f2e', flexShrink: 0,
@@ -50,24 +67,46 @@ export function JournalPage() {
           PnL
         </a>
         <span style={{ fontWeight: 800, fontSize: 16, color: '#3861fb' }}>Journal</span>
-        <span style={{ fontSize: 12, color: '#8a8f98' }}>{account.name}</span>
+        <select aria-label="Account" value={bookId} onChange={e => setPicked(e.target.value)} style={selectStyle}>
+          <option value="">All accounts</option>
+          {books.map(b => <option key={b.id} value={b.id}>{b.mode === 'paper' ? `Paper: ${b.name}` : b.name}</option>)}
+        </select>
+        {error && <span style={{ fontSize: 12, color: 'var(--down)' }}>Journal not loaded: {error}</span>}
+        {stale.map(b => (
+          <span key={b.id} style={{ fontSize: 12, color: 'var(--down)' }}>
+            {b.name}: {b.error}{b.syncedAt ? `, trades as of ${fmtTime(b.syncedAt)}` : ''}
+          </span>
+        ))}
         <span style={{ fontSize: 12, color: '#8a8f98', marginLeft: 'auto' }}>
-          {windows.length} trades · {notes.length} notes
+          {trades.length} trades · {general.length + trades.reduce((n, t) => n + t.notes.length, 0)} notes
         </span>
       </div>
 
       <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
-        {/* Trade list */}
         <div style={{
           width: 300, flexShrink: 0, borderRight: '1px solid #1a1f2e',
           overflowY: 'auto',
         }}>
-          {windows.length === 0 && (
+          <div
+            onClick={() => setSelectedId(null)}
+            style={{
+              padding: '12px 14px', borderBottom: '2px solid #2a2f3e', cursor: 'pointer',
+              background: selected ? 'transparent' : '#1a1f2e',
+              borderLeft: `3px solid ${selected ? 'transparent' : '#3861fb'}`,
+            }}
+          >
+            <div style={{ fontWeight: 700, fontSize: 13 }}>General journal</div>
+            <div style={{ fontSize: 11, color: '#8a8f98', marginTop: 3 }}>
+              {general.length} note{general.length !== 1 ? 's' : ''}
+              {general.length > 0 && ` · last ${fmtTime(general[0].timestamp)}`}
+            </div>
+          </div>
+          {trades.length === 0 && (
             <div style={{ padding: 16, color: '#8a8f98', fontSize: 13 }}>
-              No trades yet. Place a paper trade and jot notes from the chart.
+              {loaded ? 'No trades on this account yet.' : 'Loading trades…'}
             </div>
           )}
-          {windows.map(w => {
+          {trades.map(w => {
             const isSel = w.id === selectedId;
             const pnlColor = w.realizedPnl >= 0 ? 'var(--up)' : 'var(--down)';
             return (
@@ -105,98 +144,119 @@ export function JournalPage() {
             );
           })}
 
-          {/* Loose notes (written while flat / no matching trade) */}
-          {looseNotes.length > 0 && (
-            <div style={{ padding: '12px 14px', borderTop: '2px solid #2a2f3e' }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: '#8a8f98', marginBottom: 8 }}>
-                LOOSE NOTES ({looseNotes.length})
-              </div>
-              {looseNotes.map(n => (
-                <NoteCard
-                  key={n.id}
-                  time={n.timestamp}
-                  coin={n.coin}
-                  text={n.text}
-                  onEdit={(text) => editJournalEntry(n.id, text)}
-                  onDelete={() => deleteJournalEntry(n.id)}
-                />
-              ))}
-            </div>
-          )}
         </div>
 
-        {/* Detail: chart + notes */}
         <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          {!selected ? (
-            <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#8a8f98' }}>
-              Select a trade to view it on the chart.
-            </div>
-          ) : (
-            <TradeDetail
-              key={selected.id}
-              trade={selected}
-              onEditNote={editJournalEntry}
-              onDeleteNote={deleteJournalEntry}
-            />
-          )}
+          {selected
+            ? <TradeDetail key={selected.id} trade={selected} trades={trades} />
+            : <GeneralJournal notes={general} trades={trades} />}
         </div>
       </div>
     </div>
   );
 }
 
-function TradeDetail({
-  trade, onEditNote, onDeleteNote,
-}: {
-  trade: TradeWindow;
-  onEditNote: (id: string, text: string) => void;
-  onDeleteNote: (id: string) => void;
-}) {
+function GeneralJournal({ notes, trades }: { notes: JournalNote[]; trades: JournalTrade[] }) {
+  const day = (n: JournalNote) => new Date(n.timestamp).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' });
+  return (
+    <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '12px 16px' }}>
+      <Composer placeholder="What are you thinking?" />
+      {notes.map((n, i) => (
+        <div key={n.id}>
+          {(i === 0 || day(notes[i - 1]) !== day(n)) && (
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#8a8f98', margin: '14px 0 8px' }}>{day(n)}</div>
+          )}
+          <NoteCard note={n} trades={trades} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function TradeDetail({ trade, trades }: { trade: JournalTrade; trades: JournalTrade[] }) {
   return (
     <>
       <div style={{ flex: 1, minHeight: 320 }}>
         <JournalChart trade={trade} />
       </div>
       <div style={{
-        maxHeight: '40%', overflowY: 'auto', borderTop: '1px solid #1a1f2e',
+        maxHeight: '45%', flexShrink: 0, overflowY: 'auto', borderTop: '1px solid #1a1f2e',
         padding: '12px 16px',
       }}>
         <div style={{ fontSize: 12, color: '#8a8f98', marginBottom: 10 }}>
-          {trade.coin} {trade.direction.toUpperCase()} · entry {fmtTime(trade.entryTime)}
+          {trade.coin} {trade.direction.toUpperCase()} · {trade.partial ? 'first known fill' : 'entry'} {fmtTime(trade.entryTime)}
           {trade.exitTime !== null ? ` · exit ${fmtTime(trade.exitTime)}` : ' · still open'}
+          {` · size ${trade.maxSize} · fees ${trade.fees.toFixed(2)}`}
         </div>
-        {trade.notes.length === 0 ? (
-          <div style={{ fontSize: 13, color: '#8a8f98' }}>
-            No notes during this trade.
-          </div>
-        ) : (
-          trade.notes.map(n => (
-            <NoteCard
-              key={n.id}
-              time={n.timestamp}
-              coin={n.coin}
-              text={n.text}
-              onEdit={(text) => onEditNote(n.id, text)}
-              onDelete={() => onDeleteNote(n.id)}
-            />
-          ))
-        )}
+        {trade.notes.map(n => (
+          <NoteCard key={n.id} note={n} trades={trades} trade={trade} />
+        ))}
+        <Composer tradeId={trade.id} placeholder="Add a note to this trade" />
       </div>
     </>
   );
 }
 
-function NoteCard({
-  time, coin, text, onEdit, onDelete,
-}: {
-  time: number;
-  coin?: string;
-  text: string;
-  onEdit: (text: string) => void;
-  onDelete: () => void;
-}) {
+/** Writes to the given trade, or to the general journal without one. */
+function Composer({ tradeId, placeholder }: { tradeId?: string; placeholder: string }) {
+  const add = useJournalStore(s => s.add);
+  const [text, setText] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async () => {
+    if (saving || !text.trim()) return;
+    setSaving(true);
+    setError(null);
+    try {
+      await add({ text, timestamp: appNow(), ...(tradeId ? { tradeId } : { scope: 'general' as const }) });
+      setText('');
+    } catch (e) {
+      setError(`Not saved: ${(e as Error).message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div style={{ marginBottom: 8 }}>
+      <textarea
+        value={text}
+        onChange={e => setText(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void save(); } }}
+        placeholder={placeholder}
+        style={{ ...areaStyle, minHeight: 56 }}
+      />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4 }}>
+        <button
+          onClick={() => void save()}
+          disabled={saving || !text.trim()}
+          style={{
+            background: '#3861fb', border: 'none', color: '#fff', padding: '4px 14px', fontSize: 12, fontWeight: 600,
+            cursor: 'pointer', opacity: saving || !text.trim() ? 0.5 : 1,
+          }}
+        >
+          Add note
+        </button>
+        <span style={{ fontSize: 10, color: '#5a5f68' }}>⌘/Ctrl+Enter</span>
+        {error && <span style={{ fontSize: 11, color: 'var(--down)' }}>{error}</span>}
+      </div>
+    </div>
+  );
+}
+
+function NoteCard({ note, trades, trade }: { note: JournalNote; trades: JournalTrade[]; trade?: JournalTrade }) {
+  const edit = useJournalStore(s => s.edit);
+  const remove = useJournalStore(s => s.remove);
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(text);
+  const [draft, setDraft] = useState(note.text);
+  const [error, setError] = useState<string | null>(null);
+
+  const run = async (p: Promise<void>, done?: () => void) => {
+    setError(null);
+    try { await p; done?.(); } catch (e) { setError((e as Error).message); }
+  };
+  const after = trade && trade.exitTime !== null && note.timestamp > trade.exitTime;
 
   return (
     <div style={{
@@ -205,30 +265,33 @@ function NoteCard({
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
         <span style={{ fontSize: 11, color: '#8a8f98' }}>
-          {fmtTime(time)}{coin ? ` · ${coin}` : ''}
+          {fmtTime(note.timestamp)}{!trade && note.coin ? ` · ${note.coin}` : ''}{after ? ' · after exit' : ''}
         </span>
-        <span style={{ display: 'flex', gap: 8 }}>
+        <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+          <select
+            aria-label="Move note"
+            value=""
+            onChange={e => void run(edit(note.id, { tradeId: e.target.value === 'general' ? null : e.target.value }))}
+            style={{ ...iconBtn, width: 64 }}
+          >
+            <option value="" disabled>move to</option>
+            {trade && <option value="general">General journal</option>}
+            {trades.filter(t => t.id !== trade?.id).slice(0, MOVE_TARGETS).map(t => (
+              <option key={t.id} value={t.id}>{tradeLabel(t)}</option>
+            ))}
+          </select>
           {!editing && (
-            <button onClick={() => { setDraft(text); setEditing(true); }} style={iconBtn}>edit</button>
+            <button onClick={() => { setDraft(note.text); setEditing(true); }} style={iconBtn}>edit</button>
           )}
-          <button onClick={onDelete} style={{ ...iconBtn, color: 'var(--down)' }}>delete</button>
+          <button onClick={() => void run(remove(note.id))} style={{ ...iconBtn, color: 'var(--down)' }}>delete</button>
         </span>
       </div>
       {editing ? (
         <div>
-          <textarea
-            value={draft}
-            onChange={e => setDraft(e.target.value)}
-            autoFocus
-            style={{
-              width: '100%', minHeight: 60, background: '#0d1117', color: '#e1e4e8',
-              border: '1px solid #2a2f3e', padding: 6, fontSize: 13, fontFamily: 'inherit',
-              boxSizing: 'border-box', resize: 'vertical',
-            }}
-          />
+          <textarea value={draft} onChange={e => setDraft(e.target.value)} autoFocus style={{ ...areaStyle, minHeight: 60 }} />
           <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
             <button
-              onClick={() => { onEdit(draft); setEditing(false); }}
+              onClick={() => void run(edit(note.id, { text: draft }), () => setEditing(false))}
               style={{ ...iconBtn, color: 'var(--up)' }}
             >
               save
@@ -237,11 +300,22 @@ function NoteCard({
           </div>
         </div>
       ) : (
-        <div style={{ fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: 1.45 }}>{text}</div>
+        <div style={{ fontSize: 13, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', lineHeight: 1.45 }}>{note.text}</div>
       )}
+      {error && <div style={{ fontSize: 11, color: 'var(--down)', marginTop: 4 }}>{error}</div>}
     </div>
   );
 }
+
+const areaStyle: React.CSSProperties = {
+  width: '100%', background: '#0d1117', color: '#e1e4e8',
+  border: '1px solid #2a2f3e', padding: 8, fontSize: 13, fontFamily: 'inherit',
+  boxSizing: 'border-box', resize: 'vertical',
+};
+
+const selectStyle: React.CSSProperties = {
+  background: '#141820', color: '#e1e4e8', border: '1px solid #2a2f3e', padding: '3px 6px', fontSize: 12,
+};
 
 const iconBtn: React.CSSProperties = {
   background: 'transparent', border: 'none', color: '#8a8f98',

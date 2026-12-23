@@ -1,6 +1,6 @@
 import Decimal from 'decimal.js';
 import type { LedgerEntry } from '../../engine/paper/ledger.ts';
-import type { JournalEntry } from '../../engine/paper/persistence.ts';
+import type { JournalNote } from './types.ts';
 
 /**
  * A reconstructed round-trip trade: a contiguous span where a position in one
@@ -17,113 +17,135 @@ export interface TradeWindow {
   entryPx: number;
   exitPx: number | null;
   realizedPnl: number;
+  /** Fees paid; a fill that flips the position is split between the two trades by size. */
+  fees: number;
+  /** Largest absolute position size held. */
+  maxSize: number;
+  /** Size-weighted price of every fill that added to the position. */
+  avgEntryPx: number;
+  /** Size-weighted price of every fill that reduced it; null before the first one. */
+  avgExitPx: number | null;
+  /** The position was opened before the first known fill, so entryTime is that fill's time. */
+  partial?: boolean;
   fills: LedgerEntry[];
-  notes: JournalEntry[]; // notes whose timestamp falls within [entryTime, exitTime]
+  notes: JournalNote[];
 }
+
+/** A ledger fill, plus the signed position before it when the exchange reports one. */
+export type JournalFill = LedgerEntry & { startPosition?: string };
 
 function isOptionFill(f: LedgerEntry): boolean {
   return f.kind === 'option-open' || f.kind === 'option-close' || f.kind === 'option-expire';
+}
+
+interface OpenState {
+  size: Decimal;
+  window: TradeWindow;
+  inSz: Decimal; inCost: Decimal;
+  outSz: Decimal; outCost: Decimal;
+}
+
+function openWindow(f: JournalFill, direction: 'long' | 'short', px: number): OpenState {
+  return {
+    size: new Decimal(0), inSz: new Decimal(0), inCost: new Decimal(0), outSz: new Decimal(0), outCost: new Decimal(0),
+    window: {
+      id: f.id, coin: f.coin, direction, entryTime: f.timestamp, exitTime: null,
+      entryPx: px, exitPx: null, realizedPnl: 0, fees: 0, maxSize: 0, avgEntryPx: px, avgExitPx: null,
+      fills: [], notes: [],
+    },
+  };
+}
+
+/** Add `signed` of the fill to a window: same sign as the position grows it, opposite reduces it. */
+function applyTo(st: OpenState, f: JournalFill, signed: Decimal, pnl: number): void {
+  const w = st.window;
+  const abs = signed.abs();
+  const cost = abs.mul(f.price);
+  if ((signed.gt(0)) === (w.direction === 'long')) {
+    st.inSz = st.inSz.plus(abs); st.inCost = st.inCost.plus(cost);
+    w.avgEntryPx = st.inCost.div(st.inSz).toNumber();
+  } else {
+    st.outSz = st.outSz.plus(abs); st.outCost = st.outCost.plus(cost);
+    w.avgExitPx = st.outCost.div(st.outSz).toNumber();
+  }
+  st.size = st.size.plus(signed);
+  w.maxSize = Math.max(w.maxSize, st.size.abs().toNumber());
+  w.realizedPnl += pnl;
+  w.fees += parseFloat(f.fee || '0') * abs.div(f.size).toNumber();
+  w.fills.push(f);
+  if (st.size.isZero()) {
+    w.exitTime = f.timestamp;
+    w.exitPx = parseFloat(f.price);
+  }
 }
 
 /**
  * Reconstruct perp round-trip trades from a fill ledger. Tracks signed size per
  * coin; a window opens when size leaves zero and closes when it returns to zero.
  * A direction flip (long straight to short) closes one window and opens another.
- * Option fills are excluded — they don't map to a single underlying price chart
- * the way perps do.
+ * Option fills are excluded: they don't map to a single underlying price chart
+ * the way perps do. Exchange fills carry `startPosition`, which corrects the
+ * running size when the ledger starts in the middle of a position.
  */
-export function buildTradeWindows(fills: LedgerEntry[]): TradeWindow[] {
+export function buildTradeWindows(fills: JournalFill[]): TradeWindow[] {
   const perpFills = fills
-    .filter(f => !isOptionFill(f))
+    .filter(f => !isOptionFill(f) && parseFloat(f.size) > 0)
     .slice()
     .sort((a, b) => a.timestamp - b.timestamp);
 
   const windows: TradeWindow[] = [];
-  // Per-coin running state for the currently-open window.
-  const open = new Map<string, { size: Decimal; window: TradeWindow }>();
+  const open = new Map<string, OpenState>();
 
   for (const f of perpFills) {
     const signed = f.side === 'buy' ? new Decimal(f.size) : new Decimal(f.size).neg();
-    let state = open.get(f.coin);
+    const pnl = parseFloat(f.realizedPnl);
+    let st = open.get(f.coin);
 
-    if (!state) {
-      // Flat -> opening a new window.
-      const window: TradeWindow = {
-        id: f.id,
-        coin: f.coin,
-        direction: signed.gt(0) ? 'long' : 'short',
-        entryTime: f.timestamp,
-        exitTime: null,
-        entryPx: parseFloat(f.price),
-        exitPx: null,
-        realizedPnl: parseFloat(f.realizedPnl),
-        fills: [f],
-        notes: [],
-      };
-      windows.push(window);
-      open.set(f.coin, { size: signed, window });
+    if (f.startPosition !== undefined) {
+      const start = new Decimal(f.startPosition);
+      // Fills are missing in between: the known window ended or turned out of sight.
+      if (st && (start.isZero() || start.s !== st.size.s)) {
+        st.window.exitTime = st.window.fills[st.window.fills.length - 1].timestamp;
+        st.window.partial = true;
+        open.delete(f.coin);
+        st = undefined;
+      }
+      if (!st && !start.isZero()) {
+        // Opened before the first known fill. A closing fill gives the entry back through its PnL.
+        const dir = start.gt(0) ? 1 : -1;
+        const px = parseFloat(f.price);
+        const closing = signed.s !== start.s;
+        const closed = Decimal.min(signed.abs(), start.abs()).toNumber();
+        st = openWindow(f, dir > 0 ? 'long' : 'short', closing ? px - (dir * pnl) / closed : px);
+        st.window.partial = true;
+        st.window.maxSize = start.abs().toNumber();
+        windows.push(st.window);
+        open.set(f.coin, st);
+      }
+      if (st) st.size = start;
+    }
+
+    if (!st) {
+      st = openWindow(f, signed.gt(0) ? 'long' : 'short', parseFloat(f.price));
+      windows.push(st.window);
+      open.set(f.coin, st);
+    }
+
+    const flips = !st.size.isZero() && signed.s !== st.size.s && signed.abs().gt(st.size.abs());
+    if (!flips) {
+      applyTo(st, f, signed, pnl);
+      if (st.size.isZero()) open.delete(f.coin);
       continue;
     }
 
-    state.window.fills.push(f);
-    state.window.realizedPnl += parseFloat(f.realizedPnl);
-    const newSize = state.size.plus(signed);
-
-    if (newSize.isZero()) {
-      // Closed flat.
-      state.window.exitTime = f.timestamp;
-      state.window.exitPx = parseFloat(f.price);
-      open.delete(f.coin);
-    } else if (newSize.s !== state.size.s && !state.size.isZero()) {
-      // Direction flip: close current window at this fill, open a fresh one.
-      state.window.exitTime = f.timestamp;
-      state.window.exitPx = parseFloat(f.price);
-      const window: TradeWindow = {
-        id: f.id,
-        coin: f.coin,
-        direction: newSize.gt(0) ? 'long' : 'short',
-        entryTime: f.timestamp,
-        exitTime: null,
-        entryPx: parseFloat(f.price),
-        exitPx: null,
-        realizedPnl: 0,
-        fills: [f],
-        notes: [],
-      };
-      windows.push(window);
-      open.set(f.coin, { size: newSize, window });
-    } else {
-      state.size = newSize;
-    }
+    // Direction flip: this fill closes the current window and opens the next with what is left.
+    const rest = signed.plus(st.size);
+    applyTo(st, f, st.size.neg(), pnl);
+    const next = openWindow(f, rest.gt(0) ? 'long' : 'short', parseFloat(f.price));
+    applyTo(next, f, rest, 0);
+    windows.push(next.window);
+    open.set(f.coin, next);
   }
 
   return windows;
-}
-
-/**
- * Attach journal notes to trade windows by timestamp. A note belongs to a window
- * if it shares the window's coin (or has no coin) and its timestamp falls within
- * [entryTime, exitTime] (exitTime null = still open, so any later note counts).
- * Returns the windows (mutated in place) plus the notes that matched nothing.
- */
-export function attachNotes(
-  windows: TradeWindow[],
-  notes: JournalEntry[],
-): { windows: TradeWindow[]; looseNotes: JournalEntry[] } {
-  const loose: JournalEntry[] = [];
-
-  for (const note of notes) {
-    const match = windows.find(w => {
-      if (note.coin && note.coin !== w.coin) return false;
-      if (note.timestamp < w.entryTime) return false;
-      if (w.exitTime !== null && note.timestamp > w.exitTime) return false;
-      return true;
-    });
-    if (match) match.notes.push(note);
-    else loose.push(note);
-  }
-
-  for (const w of windows) w.notes.sort((a, b) => a.timestamp - b.timestamp);
-  loose.sort((a, b) => b.timestamp - a.timestamp);
-  return { windows, looseNotes: loose };
 }

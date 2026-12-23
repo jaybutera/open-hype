@@ -1,9 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { buildTradeWindows, attachNotes } from '../tradeWindows.ts';
-import type { LedgerEntry } from '../../../engine/paper/ledger.ts';
-import type { JournalEntry } from '../../../engine/paper/persistence.ts';
+import { buildTradeWindows } from '../tradeWindows.ts';
+import type { JournalFill } from '../tradeWindows.ts';
 
-function fill(p: Partial<LedgerEntry> & { id: string; timestamp: number; coin: string; side: 'buy' | 'sell'; size: string; price: string }): LedgerEntry {
+function fill(p: Partial<JournalFill> & { id: string; timestamp: number; coin: string; side: 'buy' | 'sell'; size: string; price: string }): JournalFill {
   return {
     fee: '0', realizedPnl: '0', balanceAfter: '0',
     ...p,
@@ -76,53 +75,36 @@ describe('buildTradeWindows', () => {
   });
 });
 
-describe('attachNotes', () => {
-  const note = (id: string, timestamp: number, coin?: string): JournalEntry => ({ id, timestamp, text: 't', coin });
-
-  it('attaches a note inside the trade window', () => {
-    const ws = buildTradeWindows([
-      fill({ id: '1', timestamp: 1000, coin: 'BTC', side: 'buy', size: '1', price: '100' }),
-      fill({ id: '2', timestamp: 3000, coin: 'BTC', side: 'sell', size: '1', price: '110' }),
+describe('trade figures', () => {
+  it('weights entry and exit by size and splits a flip fee between both trades', () => {
+    const [a, b] = buildTradeWindows([
+      fill({ id: '1', timestamp: 1, coin: 'BTC', side: 'buy', size: '1', price: '100', fee: '1' }),
+      fill({ id: '2', timestamp: 2, coin: 'BTC', side: 'buy', size: '3', price: '104', fee: '1' }),
+      fill({ id: '3', timestamp: 3, coin: 'BTC', side: 'sell', size: '5', price: '110', fee: '5', realizedPnl: '28' }),
     ]);
-    const { windows, looseNotes } = attachNotes(ws, [note('n1', 2000, 'BTC')]);
-    expect(windows[0].notes).toHaveLength(1);
-    expect(looseNotes).toHaveLength(0);
+    expect(a).toMatchObject({ avgEntryPx: 103, avgExitPx: 110, maxSize: 4, realizedPnl: 28, fees: 6, exitTime: 3 });
+    expect(b).toMatchObject({ direction: 'short', maxSize: 1, realizedPnl: 0, fees: 1, exitTime: null });
   });
 
-  it('treats a note outside any window as loose', () => {
+  it('reads a position opened before the first fill from startPosition', () => {
     const ws = buildTradeWindows([
-      fill({ id: '1', timestamp: 1000, coin: 'BTC', side: 'buy', size: '1', price: '100' }),
-      fill({ id: '2', timestamp: 3000, coin: 'BTC', side: 'sell', size: '1', price: '110' }),
+      fill({ id: '1', timestamp: 1, coin: 'ETH', side: 'sell', size: '2', price: '110', realizedPnl: '20', startPosition: '5' }),
+      fill({ id: '2', timestamp: 2, coin: 'ETH', side: 'sell', size: '3', price: '120', realizedPnl: '60', startPosition: '3' }),
+      fill({ id: '3', timestamp: 3, coin: 'ETH', side: 'sell', size: '1', price: '130', startPosition: '0' }),
     ]);
-    const { looseNotes } = attachNotes(ws, [note('n1', 5000, 'BTC')]);
-    expect(looseNotes).toHaveLength(1);
+    expect(ws).toHaveLength(2);
+    expect(ws[0]).toMatchObject({ direction: 'long', partial: true, entryPx: 100, maxSize: 5, exitTime: 2, realizedPnl: 80 });
+    expect(ws[1]).toMatchObject({ direction: 'short', exitTime: null });
+    expect(ws[1].partial).toBeUndefined();
   });
 
-  it('does not attach a note to a different coin', () => {
+  it('ends a trade whose closing fill is missing', () => {
     const ws = buildTradeWindows([
-      fill({ id: '1', timestamp: 1000, coin: 'BTC', side: 'buy', size: '1', price: '100' }),
-      fill({ id: '2', timestamp: 3000, coin: 'BTC', side: 'sell', size: '1', price: '110' }),
+      fill({ id: '1', timestamp: 1, coin: 'ETH', side: 'buy', size: '2', price: '100', startPosition: '0' }),
+      fill({ id: '2', timestamp: 9, coin: 'ETH', side: 'buy', size: '1', price: '90', startPosition: '0' }),
     ]);
-    const { windows, looseNotes } = attachNotes(ws, [note('n1', 2000, 'ETH')]);
-    expect(windows[0].notes).toHaveLength(0);
-    expect(looseNotes).toHaveLength(1);
-  });
-
-  it('attaches a coinless note by time alone', () => {
-    const ws = buildTradeWindows([
-      fill({ id: '1', timestamp: 1000, coin: 'BTC', side: 'buy', size: '1', price: '100' }),
-      fill({ id: '2', timestamp: 3000, coin: 'BTC', side: 'sell', size: '1', price: '110' }),
-    ]);
-    const { windows } = attachNotes(ws, [note('n1', 2000)]);
-    expect(windows[0].notes).toHaveLength(1);
-  });
-
-  it('attaches a later note to a still-open window', () => {
-    const ws = buildTradeWindows([
-      fill({ id: '1', timestamp: 1000, coin: 'BTC', side: 'buy', size: '1', price: '100' }),
-    ]);
-    const { windows, looseNotes } = attachNotes(ws, [note('n1', 9999, 'BTC')]);
-    expect(windows[0].notes).toHaveLength(1);
-    expect(looseNotes).toHaveLength(0);
+    expect(ws).toHaveLength(2);
+    expect(ws[0]).toMatchObject({ exitTime: 1, partial: true });
+    expect(ws[1]).toMatchObject({ entryTime: 9, exitTime: null });
   });
 });
