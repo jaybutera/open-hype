@@ -1,6 +1,8 @@
 import { create } from 'zustand';
 import { NETWORK } from '../services/hl/network.ts';
 import type { JournalNote, JournalTrade, JournalView } from '../services/journal/types.ts';
+import { accountVersion, clientId, getRevs, setRev } from '../services/journal/accountSync.ts';
+import { useSettingsStore } from './useSettingsStore.ts';
 import { usePaperAccountsStore } from './usePaperAccountsStore.ts';
 import { selectActiveAccount, useWalletStore } from './useWalletStore.ts';
 
@@ -29,6 +31,10 @@ interface JournalStore extends JournalView {
   remove: (id: string) => Promise<void>;
 }
 
+class HttpError extends Error {
+  constructor(message: string, readonly status: number) { super(message); }
+}
+
 async function call(method: string, path: string, body?: unknown): Promise<unknown> {
   let res: Response;
   try {
@@ -40,7 +46,7 @@ async function call(method: string, path: string, body?: unknown): Promise<unkno
     throw new Error('the dev server did not answer');
   }
   const json = await res.json().catch(() => null) as { error?: string } | null;
-  if (!res.ok || !json) throw new Error(json?.error ?? `the dev server answered ${res.status}`);
+  if (!res.ok || !json) throw new HttpError(json?.error ?? `the dev server answered ${res.status}`, res.status);
   return json;
 }
 
@@ -81,11 +87,12 @@ export const useJournalStore = create<JournalStore>((set, get) => {
 const SYNC_DELAY_MS = 1000;
 const RETRY_MS = 15_000;
 
-/** Report paper fills and the live address to the server, on load and whenever they change. */
+/** Report paper accounts and the live address to the server, on load and whenever they change. */
 export function startJournalSync(): () => void {
   const hot = import.meta.hot;
   if (!hot) return () => {};
   const sent = new Map<string, string>();
+  const deleted = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false;
 
@@ -95,13 +102,28 @@ export function startJournalSync(): () => void {
     let failed = false;
     const post = async (key: string, version: string, body: unknown) => {
       if (sent.get(key) === version) return;
-      try { await call('POST', '/sync', body); sent.set(key, version); } catch { failed = true; }
+      try {
+        const r = await call('POST', '/sync', body) as { rev?: number };
+        if (r.rev !== undefined) setRev(key, r.rev);
+        sent.set(key, version);
+      } catch (e) {
+        if (!(e instanceof HttpError && e.status === 409)) { failed = true; return; }
+        // Another browser traded this account. Loading the page takes its copy (accountSync.ts);
+        // while trading live that waits, since a reload drops the page out of live mode.
+        if (useSettingsStore.getState().mode === 'paper') window.location.reload();
+        else sent.set(key, version);
+      }
     };
-    for (const a of usePaperAccountsStore.getState().accounts) {
-      // Fills are only ever appended, so the count and the last one identify the list.
-      const last = a.fills[a.fills.length - 1];
-      await post(a.id, `${a.name}|${a.fills.length}|${last?.id}|${last?.timestamp}`, {
-        mode: 'paper', id: a.id, name: a.name, fills: a.fills, notes: a.journalEntries ?? [],
+    for (const id of deleted) {
+      try { await call('POST', '/sync', { mode: 'paper', id, closed: true }); deleted.delete(id); } catch { failed = true; }
+    }
+    const { accounts, activeAccountId } = usePaperAccountsStore.getState();
+    for (const a of accounts) {
+      const { fills, journalEntries, ...account } = a;
+      const active = a.id === activeAccountId;
+      await post(a.id, accountVersion(a, active), {
+        mode: 'paper', id: a.id, name: a.name, fills, notes: journalEntries ?? [],
+        account, active, base: getRevs()[a.id] ?? 0, client: clientId(),
       });
     }
     const address = selectActiveAccount(useWalletStore.getState());
@@ -122,7 +144,12 @@ export function startJournalSync(): () => void {
     setTimeout(() => { pending = false; void run(); }, SYNC_DELAY_MS);
   };
   schedule(0);
-  const offPaper = usePaperAccountsStore.subscribe((s, p) => { if (s.accounts !== p.accounts) scheduleOnce(); });
+  const offPaper = usePaperAccountsStore.subscribe((s, p) => {
+    if (s.accounts.length < p.accounts.length) {
+      for (const a of p.accounts) if (!s.accounts.some(x => x.id === a.id)) deleted.add(a.id);
+    }
+    if (s.accounts !== p.accounts || s.activeAccountId !== p.activeAccountId) scheduleOnce();
+  });
   const offWallet = useWalletStore.subscribe((s, p) => { if (selectActiveAccount(s) !== selectActiveAccount(p)) scheduleOnce(); });
   const onChanged = () => { if (useJournalStore.getState().loaded) void useJournalStore.getState().refresh(); };
   hot.on('hl-journal:changed', onChanged);
