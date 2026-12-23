@@ -2,11 +2,19 @@
 
 Notes the user writes while trading, tied to trades or to none, kept on the dev server so the page and an AI read the same thing with or without a tab open.
 
-## Where a note goes
+## Notes
 
-- The pencil button on the trading view saves to the open trade on the charted asset, in the mode the app is in. With no position on that asset it saves to the general journal. The buttons above the text show the choice, and any other open trade can be picked. The choice is made when the popover opens, so a trade that stops out while its note is being typed keeps the note.
-- The journal page adds notes to any trade, open or closed, and to the general journal. `move to` on a note puts it on another trade or in the general journal.
-- Notes are never matched to a trade by time alone, except the ones imported from the old browser-only journal (`scope: "auto"`), which kept no link. Those go to the trade of their own paper account open on their asset at their time (where the old page showed them), then a live one, then the general journal.
+A note is a raw record: text, time, asset and interval on the chart, account (`book`), open positions, and `replay` if written in one. How notes are grouped is worked out when they are read, so new formats need no change to the data.
+
+A trade's `notes` are (`tradesFor` in `src/services/journal/book.ts`):
+
+- Notes written while it was open in the same account, about any asset. If two trades were open, both have the note.
+- Notes written while flat, up to 5 minutes before the entry or 15 minutes after the exit.
+- Notes with its `tradeId`. That is the only stored link, set when the user writes on the trade's page, which can be days later. Such a note is on that trade and on the day it was written.
+
+## Page
+
+One timeline per New York day: notes, trade opens and trade closes in order. The trade index stays on the left. A trade opens from either as its chart with its own part of the timeline below.
 
 ## Trades
 
@@ -35,9 +43,9 @@ A save based on an older `rev` from another browser is refused with 409. The pag
 
 | Route | |
 |---|---|
-| `GET /api/journal` | `{ books, trades, general }`, newest first. Filters: `from`, `to` (UTC ms, ISO-8601, or `YYYY-MM-DD HH:MM ET`), `coin`, `mode`, `book`, `limit` |
-| `POST /api/journal/notes` | `{ text, tradeId }`, `{ text, scope: "trade", book, coin }`, or `{ text, coin? }` for the general journal; `timestamp` defaults to now |
-| `PATCH /api/journal/notes?id=` | `{ text?, tradeId? }`; `tradeId: null` moves the note to the general journal |
+| `GET /api/journal` | `{ books, trades, notes }`, newest first. Filters: `from`, `to` (UTC ms, ISO-8601, or `YYYY-MM-DD HH:MM ET`), `coin`, `mode`, `book`, `limit` |
+| `POST /api/journal/notes` | `{ text, timestamp?, coin?, interval?, book?, positions?, replay?, tradeId? }`; `timestamp` defaults to now |
+| `PATCH /api/journal/notes?id=` | `{ text?, tradeId? }`; `tradeId: null` drops the link |
 | `DELETE /api/journal/notes?id=` | |
 | `POST /api/journal/sync`, `GET /api/journal/accounts` | page only |
 

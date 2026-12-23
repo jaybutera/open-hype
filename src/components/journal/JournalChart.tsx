@@ -113,7 +113,7 @@ function tradeShapes(trade: TradeWindow, barMs: number, closeAt: (t: number) => 
     shapes.push({
       type: 'arrow', time: snap(f.timestamp), price: px, dir: buy ? 'up' : 'down',
       color: buy ? up : down,
-      text: `${f.dir ?? (buy ? 'Buy' : 'Sell')} ${f.size} @ ${fmt(px)}`,
+      text: `${f.dir ?? (buy ? 'Buy' : 'Sell')} ${fmt(parseFloat(f.size))} @ ${fmt(px)}`,
     });
   }
 

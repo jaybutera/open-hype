@@ -9,9 +9,9 @@ import { parseTime } from './src/services/ai/validate.ts';
  * The trading journal: notes, and the trades they belong to, kept on the dev
  * server so it can be read with every tab closed. See specs/journal.md.
  *
- *   GET    /api/journal[?from=&to=&coin=&mode=&book=&limit=] -> { books, trades, general }, newest first
- *   POST   /api/journal/notes      -> { text, tradeId? | scope: "trade", book, coin | coin?, timestamp? }
- *   PATCH  /api/journal/notes?id=  -> { text?, tradeId? }; tradeId null moves it to the general journal
+ *   GET    /api/journal[?from=&to=&coin=&mode=&book=&limit=] -> { books, trades, notes }, newest first
+ *   POST   /api/journal/notes      -> { text, timestamp?, coin?, interval?, book?, positions?, replay?, tradeId? }
+ *   PATCH  /api/journal/notes?id=  -> { text?, tradeId? }; tradeId null goes by time again
  *   DELETE /api/journal/notes?id=
  *   POST   /api/journal/sync       -> page only: a paper account, or a live address to follow; 409 if another browser saved the account since
  *   GET    /api/journal/accounts   -> page only: the paper accounts, to fill an empty browser

@@ -16,7 +16,7 @@ Autonomous trading sessions (`scripts/sim.mjs`, and live sessions run the same w
 
 ## Journal
 
-`get_journal` returns the user's trades, live and paper, each with its entry and exit times (ET and ms), average prices, PnL, fees, fills and the notes the user wrote on it, plus the general journal of what they were thinking while in no trade. It works with the tab closed. Filter with `from`/`to`, `asset`, `mode`, `limit`. When the user asks to review a trade, a day or their habits, call it first, then `get_candles` for the price action around the trades. Quote their notes exactly. `specs/journal.md` has the HTTP API.
+`get_journal` returns the user's trades, live and paper, each with its entry and exit times (ET and ms), average prices, PnL, fees, fills and `noteIds`, plus every note the user wrote through the day with its time, chart, mode and open positions. Notes are matched to trades by time. It works with the tab closed. Filter with `from`/`to`, `asset`, `mode`, `limit`. When the user asks to review a trade, a day or their habits, call it first, then `get_candles` for the price action around the trades. Quote their notes exactly. `specs/journal.md` has the HTTP API.
 
 ## GEX
 

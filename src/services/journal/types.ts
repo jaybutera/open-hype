@@ -1,23 +1,26 @@
 import type { TradeWindow } from './tradeWindows.ts';
 
-/**
- * Where a note belongs.
- *   general: the day's running journal, tied to no trade.
- *   trade:   a trade. `tradeId` names it; without one it is the latest trade of `book` + `coin`
- *            opened by the note's time (written from the chart, before the fill may be known here).
- *   auto:    imported from the old browser-only journal, which kept no link; matched by time.
- */
-export type NoteScope = 'general' | 'trade' | 'auto';
+/** An open position at the moment a note was written. */
+export interface NotePosition { coin: string; side: 'long' | 'short'; size: number; entryPx: number }
 
+/**
+ * What was written, when, and what was on screen. Nothing here says how to group notes: views
+ * work that out from the times. The one stored link is `tradeId`, set when the user writes on
+ * a trade's own page, which may be days after it.
+ */
 export interface JournalNote {
   id: string;
   /** Chart time in ms: now, or the replay clock in a replay. */
   timestamp: number;
   text: string;
-  scope: NoteScope;
-  /** Asset on the chart when it was written. */
+  /** Asset and interval on the chart. */
   coin?: string;
+  interval?: string;
+  /** Account being traded. */
   book?: string;
+  /** Open positions of that account; absent on notes from before this was recorded. */
+  positions?: NotePosition[];
+  replay?: boolean;
   tradeId?: string;
   editedAt?: number;
 }
@@ -40,8 +43,8 @@ export interface JournalTrade extends TradeWindow {
 
 export interface JournalView {
   books: BookInfo[];
-  /** Newest entry first. */
+  /** Newest entry first. `notes` of a trade are worked out from the times, so one note can be on two trades. */
   trades: JournalTrade[];
-  /** Newest first. */
-  general: JournalNote[];
+  /** Every note, newest first. */
+  notes: JournalNote[];
 }

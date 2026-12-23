@@ -1,50 +1,20 @@
 import { useState, useEffect, useRef } from 'react';
-import { useShallow } from 'zustand/react/shallow';
-import { useMarketStore } from '../../store/useMarketStore.ts';
-import { useSettingsStore } from '../../store/useSettingsStore.ts';
-import { useAccountStore } from '../../store/useAccountStore.ts';
-import { useLiveAccountStore } from '../../store/useLiveAccountStore.ts';
-import { usePaperAccountsStore } from '../../store/usePaperAccountsStore.ts';
-import { liveBookId, paperBookId, useJournalStore } from '../../store/useJournalStore.ts';
-import { appNow } from '../../services/replay/clock.ts';
-
-/** Coins with an open perp position in the account being traded, and the journal book of that account. */
-function useOpenTrades(): { coins: string[]; book: string | null } {
-  const live = useSettingsStore(s => s.mode) === 'live';
-  const user = useLiveAccountStore(s => s.user);
-  const liveCoins = useLiveAccountStore(useShallow(s => s.positions.filter(p => p.szi !== 0).map(p => p.coin)));
-  const paperCoins = useAccountStore(useShallow(s => s.paperPositions.filter(p => !p.szi.isZero()).map(p => p.coin)));
-  const accountId = usePaperAccountsStore(s => s.activeAccountId);
-  return live
-    ? { coins: liveCoins, book: user ? liveBookId(user) : null }
-    : { coins: paperCoins, book: paperBookId(accountId) };
-}
+import { useJournalStore } from '../../store/useJournalStore.ts';
 
 /**
- * Floating "quick note" button and popover on the trading view. A note goes to
- * the open trade on the charted asset, or to the general journal when there is
- * none; the row of buttons shows which and lets the user pick another.
+ * Floating "quick note" button and popover on the trading view. There is nothing
+ * to choose: the note carries its time, chart, account and open positions, and
+ * the journal page works out where it shows.
  */
 export function JournalCapture() {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
-  // Fixed when the popover opens: a trade that stops out while its note is being typed keeps the note.
-  const [target, setTarget] = useState<{ coin: string; book: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-
-  const activePane = useMarketStore(s => s.panes[s.activePaneId] ?? s.panes.primary);
-  const coin = activePane?.asset ?? 'BTC';
-  const { coins, book } = useOpenTrades();
   const add = useJournalStore(s => s.add);
 
-  const show = () => {
-    setTarget(book && coins.includes(coin) ? { coin, book } : null);
-    setError(null);
-    setOpen(true);
-  };
-  const close = () => { setText(''); setOpen(false); };
+  const close = () => { setText(''); setError(null); setOpen(false); };
 
   useEffect(() => {
     if (open) textareaRef.current?.focus();
@@ -56,9 +26,7 @@ export function JournalCapture() {
     setSaving(true);
     setError(null);
     try {
-      await add(target
-        ? { text, timestamp: appNow(), scope: 'trade', coin: target.coin, book: target.book }
-        : { text, timestamp: appNow(), scope: 'general', coin });
+      await add(text);
       close();
     } catch (e) {
       setError(`Not saved: ${(e as Error).message}`);
@@ -66,8 +34,6 @@ export function JournalCapture() {
       setSaving(false);
     }
   };
-
-  const targets = [...new Set([...(target ? [target.coin] : []), ...coins])];
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') close();
@@ -83,18 +49,6 @@ export function JournalCapture() {
           background: '#141820', border: '1px solid #2a2f3e',
           boxShadow: '0 6px 24px rgba(0,0,0,0.5)', padding: 12,
         }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
-            <button style={targetBtn(target === null)} onClick={() => setTarget(null)}>General</button>
-            {targets.map(c => (
-              <button
-                key={c}
-                style={targetBtn(target?.coin === c)}
-                onClick={() => { const b = target?.coin === c ? target.book : book; if (b) setTarget({ coin: c, book: b }); }}
-              >
-                {c} trade
-              </button>
-            ))}
-          </div>
           <textarea
             ref={textareaRef}
             value={text}
@@ -135,7 +89,7 @@ export function JournalCapture() {
         </div>
       )}
       <button
-        onClick={() => (open ? setOpen(false) : show())}
+        onClick={() => setOpen(v => !v)}
         title="Quick journal note"
         style={{
           width: 44, height: 44, borderRadius: '50%',
@@ -150,8 +104,3 @@ export function JournalCapture() {
     </div>
   );
 }
-
-const targetBtn = (on: boolean): React.CSSProperties => ({
-  background: on ? '#2a2f3e' : 'transparent', border: '1px solid #2a2f3e',
-  color: on ? '#e1e4e8' : '#8a8f98', padding: '2px 8px', fontSize: 11, cursor: 'pointer',
-});
