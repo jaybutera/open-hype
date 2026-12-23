@@ -5,6 +5,8 @@ import {
   type NoteInput, type RawLiveFill, type StoredBook,
 } from './src/services/journal/book.ts';
 import type { JournalFill } from './src/services/journal/tradeWindows.ts';
+import { isUntouched, type ServerAccount } from './src/services/journal/accountSync.ts';
+import type { PaperAccount } from './src/engine/paper/persistence.ts';
 import type { JournalNote, JournalView } from './src/services/journal/types.ts';
 
 /**
@@ -33,7 +35,16 @@ export interface SyncInput {
   address?: unknown;
   network?: unknown;
   notes?: unknown;
+  account?: unknown;
+  active?: unknown;
+  /** The rev this browser last saw, and which browser it is. */
+  base?: unknown;
+  client?: unknown;
+  closed?: unknown;
 }
+
+/** Another browser saved this paper account since the sender last read it. */
+export class JournalConflict extends Error {}
 
 type FetchFills = (network: string, address: string, startTime: number) => Promise<RawLiveFill[]>;
 
@@ -127,7 +138,7 @@ export class JournalStore {
   }
 
   /** The page reports one account: a paper account's fills and old notes, or a live address to follow. */
-  sync(input: SyncInput): { id: string } {
+  sync(input: SyncInput): { id: string; rev?: number } {
     if (input.mode === 'live') {
       const address = String(input.address ?? '').toLowerCase();
       if (!/^0x[0-9a-f]{40}$/.test(address)) throw new Error('address: 0x and 40 hex characters');
@@ -140,22 +151,47 @@ export class JournalStore {
       return { id };
     }
     if (input.mode !== 'paper' || typeof input.id !== 'string' || !input.id) throw new Error('need mode "live" with address, or mode "paper" with id');
-    if (!Array.isArray(input.fills)) throw new Error('fills: an array');
     const id = `paper:${input.id}`;
+    const known = this.books.get(id);
+    if (input.closed === true) {
+      if (known) {
+        const { account: _a, ...rest } = known;
+        this.books.set(id, { ...rest, closed: true });
+        this.saveBooks();
+      }
+      return { id };
+    }
+    if (!Array.isArray(input.fills)) throw new Error('fills: an array');
+    const client = String(input.client ?? '');
+    const rev = known?.rev ?? 0;
+    if (rev > (Number(input.base) || 0) && known?.client !== client) {
+      throw new JournalConflict('another browser changed this paper account');
+    }
     const fresh = importNotes(input.notes, id, this.notes, this.deleted);
     if (fresh.length) {
       this.commit([...this.notes, ...fresh]);
       this.log(`imported ${fresh.length} notes from ${id}`);
     }
-    // An account that never traded would only be clutter in the list.
-    if (this.books.has(id) || input.fills.length || fresh.length) {
+    const account = input.account && typeof input.account === 'object' ? input.account as PaperAccount : undefined;
+    // The unused account every new browser starts with would only be clutter in the list.
+    if (known || fresh.length || input.fills.length || (account && !isUntouched(account))) {
       this.books.set(id, {
         id, mode: 'paper', name: typeof input.name === 'string' ? input.name : 'Paper',
         syncedAt: Date.now(), fills: input.fills as JournalFill[],
+        rev: rev + 1, client,
+        ...(known?.closed ? { closed: true } : account ? { account, active: input.active === true } : {}),
       });
       this.saveBooks();
+      return { id, rev: rev + 1 };
     }
-    return { id };
+    return { id, rev };
+  }
+
+  /** Paper accounts as a browser stores them. Their notes are in the journal, not in the account. */
+  accounts(): ServerAccount[] {
+    return [...this.books.values()].flatMap(b => (b.account && !b.closed
+      ? [{ account: { ...b.account, fills: b.fills }, active: b.active === true, rev: b.rev ?? 0, client: b.client ?? '' }]
+      : []));
   }
 
   /** Bring live books up to date. A failure keeps the known fills and is reported on the book. */

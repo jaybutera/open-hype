@@ -1,4 +1,5 @@
 import { buildTradeWindows, type JournalFill } from './tradeWindows.ts';
+import type { PaperAccount } from '../../engine/paper/persistence.ts';
 import type { BookInfo, JournalNote, JournalTrade, JournalView } from './types.ts';
 
 /** Journal logic shared by the dev server and its tests: no file, network or browser access. */
@@ -9,6 +10,13 @@ export interface StoredBook extends BookInfo {
   address?: string;
   network?: 'mainnet' | 'testnet';
   fills: JournalFill[];
+  /** Paper: the rest of the account, so an empty browser can be given it back. Gone once deleted there. */
+  account?: Omit<PaperAccount, 'fills' | 'journalEntries'>;
+  active?: boolean;
+  rev?: number;
+  client?: string;
+  /** Deleted by the user: its trades stay in the journal, the account is not handed out again. */
+  closed?: boolean;
 }
 
 export interface NoteInput {
@@ -45,8 +53,8 @@ function tradeFor(note: JournalNote, trades: JournalTrade[]): JournalTrade | und
   }
   const during = trades.filter(t =>
     (!note.coin || t.coin === note.coin) && t.entryTime <= note.timestamp && (t.exitTime === null || note.timestamp <= t.exitTime));
-  // The old journal was filed under the paper account also while trading live.
-  return during.find(t => t.mode === 'live') ?? during.find(t => t.book === note.book);
+  // The old journal showed only its own paper account's trades, so a note stays where the user saw it.
+  return during.find(t => t.book === note.book) ?? during.find(t => t.mode === 'live');
 }
 
 export function composeJournal(books: StoredBook[], notes: JournalNote[]): JournalView {

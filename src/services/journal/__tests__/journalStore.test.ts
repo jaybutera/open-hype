@@ -106,19 +106,19 @@ describe('notes', () => {
     expect(s.edit('nope', { text: 'x' })).toBeNull();
   });
 
-  it('imports old notes once, prefers the live trade, and does not bring back a deleted one', async () => {
+  it('imports old notes once, keeps them on the paper trade they were on, and does not bring back a deleted one', async () => {
     const s = await withTrades();
     const paper = {
-      mode: 'paper', id: 'pa', name: 'Default', fills: [paperFill('p1', 500, 'buy')],
-      notes: [{ id: 'a', timestamp: 1500, text: 'live one', coin: 'HYPE' }, { id: 'b', timestamp: 3000, text: 'paper one', coin: 'HYPE' }, { id: 'c', timestamp: 100, text: 'flat', coin: 'HYPE' }],
+      mode: 'paper', id: 'pa', name: 'Default', fills: [paperFill('p1', 1400, 'buy'), paperFill('p2', 3500, 'sell')],
+      notes: [{ id: 'a', timestamp: 1500, text: 'both open', coin: 'HYPE' }, { id: 'd', timestamp: 1200, text: 'live only', coin: 'HYPE' }, { id: 'b', timestamp: 3000, text: 'paper one', coin: 'HYPE' }, { id: 'c', timestamp: 100, text: 'flat', coin: 'HYPE' }],
     };
     s.sync(paper);
-    expect(notesOf(s, first)).toEqual(['live one']);
-    expect(notesOf(s, 'paper:pa/HYPE@500')).toEqual(['paper one']);
+    expect(notesOf(s, first)).toEqual(['live only']);
+    expect(notesOf(s, 'paper:pa/HYPE@1400')).toEqual(['both open', 'paper one']);
     expect(s.view().general.map(n => n.text)).toEqual(['flat']);
     s.remove('b');
     s.sync(paper);
-    expect(notesOf(s, 'paper:pa/HYPE@500')).toEqual([]);
+    expect(notesOf(s, 'paper:pa/HYPE@1400')).toEqual(['both open']);
     expect(s.view().general).toHaveLength(1);
   });
 

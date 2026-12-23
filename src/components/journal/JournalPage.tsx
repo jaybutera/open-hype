@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { usePaperAccountsStore } from '../../store/usePaperAccountsStore.ts';
 import { liveBookId, paperBookId, useJournalStore } from '../../store/useJournalStore.ts';
 import { selectActiveAccount, useWalletStore } from '../../store/useWalletStore.ts';
@@ -204,6 +204,15 @@ function Composer({ tradeId, placeholder }: { tradeId?: string; placeholder: str
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // One line until the text needs more.
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight + 2}px`;
+  }, [text]);
+
   const save = async () => {
     if (saving || !text.trim()) return;
     setSaving(true);
@@ -220,27 +229,30 @@ function Composer({ tradeId, placeholder }: { tradeId?: string; placeholder: str
 
   return (
     <div style={{ marginBottom: 8 }}>
-      <textarea
-        value={text}
-        onChange={e => setText(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void save(); } }}
-        placeholder={placeholder}
-        style={{ ...areaStyle, minHeight: 56 }}
-      />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 4 }}>
-        <button
-          onClick={() => void save()}
-          disabled={saving || !text.trim()}
-          style={{
-            background: '#3861fb', border: 'none', color: '#fff', padding: '4px 14px', fontSize: 12, fontWeight: 600,
-            cursor: 'pointer', opacity: saving || !text.trim() ? 0.5 : 1,
-          }}
-        >
-          Add note
-        </button>
-        <span style={{ fontSize: 10, color: '#5a5f68' }}>⌘/Ctrl+Enter</span>
-        {error && <span style={{ fontSize: 11, color: 'var(--down)' }}>{error}</span>}
+      <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
+        <textarea
+          ref={areaRef}
+          rows={1}
+          value={text}
+          onChange={e => setText(e.target.value)}
+          onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void save(); } }}
+          placeholder={`${placeholder} (⌘/Ctrl+Enter saves)`}
+          style={{ ...areaStyle, flex: 1, width: 'auto', padding: '5px 8px', resize: 'none', maxHeight: 160 }}
+        />
+        {text.trim() && (
+          <button
+            onClick={() => void save()}
+            disabled={saving}
+            style={{
+              background: '#3861fb', border: 'none', color: '#fff', padding: '6px 14px', fontSize: 12, fontWeight: 600,
+              cursor: 'pointer', opacity: saving ? 0.5 : 1,
+            }}
+          >
+            Add note
+          </button>
+        )}
       </div>
+      {error && <div style={{ fontSize: 11, color: 'var(--down)', marginTop: 4 }}>{error}</div>}
     </div>
   );
 }

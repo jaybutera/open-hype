@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
 import { dirname, resolve } from 'node:path';
-import { JournalStore, type SyncInput } from './journal-store.ts';
+import { JournalConflict, JournalStore, type SyncInput } from './journal-store.ts';
 import { JournalError, filterJournal, type NoteInput } from './src/services/journal/book.ts';
 import { parseTime } from './src/services/ai/validate.ts';
 
@@ -13,7 +13,8 @@ import { parseTime } from './src/services/ai/validate.ts';
  *   POST   /api/journal/notes      -> { text, tradeId? | scope: "trade", book, coin | coin?, timestamp? }
  *   PATCH  /api/journal/notes?id=  -> { text?, tradeId? }; tradeId null moves it to the general journal
  *   DELETE /api/journal/notes?id=
- *   POST   /api/journal/sync       -> page only: a paper account's fills, or a live address to follow
+ *   POST   /api/journal/sync       -> page only: a paper account, or a live address to follow; 409 if another browser saved the account since
+ *   GET    /api/journal/accounts   -> page only: the paper accounts, to fill an empty browser
  *
  * Websocket event: server -> client hl-journal:changed {} when notes or paper fills changed.
  */
@@ -92,6 +93,10 @@ export function journalPlugin(): Plugin {
               return sendJson(res, 200, { ok: true });
             }
           }
+          if (url.pathname === '/api/journal/accounts' && req.method === 'GET') {
+            // Every sim starts on a fresh account.
+            return sendJson(res, 200, { accounts: process.env.SIM === '1' ? [] : store.accounts() });
+          }
           if (url.pathname === '/api/journal/sync' && req.method === 'POST') {
             const r = store.sync(await readJson(req) as SyncInput);
             changed();
@@ -99,6 +104,7 @@ export function journalPlugin(): Plugin {
           }
           return sendJson(res, 405, { error: `${req.method} ${url.pathname} is not supported` });
         } catch (e) {
+          if (e instanceof JournalConflict) return sendJson(res, 409, { error: e.message });
           // A failed disk write carries a system error code; everything else here is a bad request.
           const code = (e as NodeJS.ErrnoException).code;
           return sendJson(res, code ? 500 : 400, { error: String((e as Error)?.message ?? e) });
