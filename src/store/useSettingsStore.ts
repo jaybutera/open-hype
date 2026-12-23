@@ -27,6 +27,11 @@ function saveRisk(v: string) {
   try { localStorage.setItem(RISK_KEY, v); } catch {}
 }
 
+const MODE_KEY = 'hl-mode';
+function loadMode(): 'paper' | 'live' {
+  try { return localStorage.getItem(MODE_KEY) === 'live' ? 'live' : 'paper'; } catch { return 'paper'; }
+}
+
 const MAKER_TP_KEY = 'hl-maker-tp';
 function loadMakerTp(): { makerTp: boolean; tpLeadPct: number } {
   try {
@@ -82,7 +87,7 @@ interface SettingsStore {
 }
 
 export const useSettingsStore = create<SettingsStore>((set, get) => ({
-  mode: 'paper',
+  mode: loadMode(),
   leverage: DEFAULT_LEVERAGE,
   defaultTif: 'Gtc',
   sizeUsdc: '',
@@ -92,7 +97,10 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   ...loadMakerTp(),
   side: 'buy',
   favorites: loadFavorites(),
-  setMode: (mode) => set({ mode }),
+  setMode: (mode) => {
+    try { localStorage.setItem(MODE_KEY, mode); } catch {}
+    set({ mode });
+  },
   setLeverage: (leverage) => set({ leverage }),
   setDefaultTif: (defaultTif) => set({ defaultTif }),
   setSizeUsdc: (sizeUsdc) => set({ sizeUsdc }),
