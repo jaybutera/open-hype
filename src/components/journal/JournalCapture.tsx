@@ -1,37 +1,78 @@
 import { useState, useEffect, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useMarketStore } from '../../store/useMarketStore.ts';
+import { useSettingsStore } from '../../store/useSettingsStore.ts';
+import { useAccountStore } from '../../store/useAccountStore.ts';
+import { useLiveAccountStore } from '../../store/useLiveAccountStore.ts';
 import { usePaperAccountsStore } from '../../store/usePaperAccountsStore.ts';
+import { liveBookId, paperBookId, useJournalStore } from '../../store/useJournalStore.ts';
+import { appNow } from '../../services/replay/clock.ts';
+
+/** Coins with an open perp position in the account being traded, and the journal book of that account. */
+function useOpenTrades(): { coins: string[]; book: string | null } {
+  const live = useSettingsStore(s => s.mode) === 'live';
+  const user = useLiveAccountStore(s => s.user);
+  const liveCoins = useLiveAccountStore(useShallow(s => s.positions.filter(p => p.szi !== 0).map(p => p.coin)));
+  const paperCoins = useAccountStore(useShallow(s => s.paperPositions.filter(p => !p.szi.isZero()).map(p => p.coin)));
+  const accountId = usePaperAccountsStore(s => s.activeAccountId);
+  return live
+    ? { coins: liveCoins, book: user ? liveBookId(user) : null }
+    : { coins: paperCoins, book: paperBookId(accountId) };
+}
 
 /**
- * Floating "quick note" button + popover, shown on the trading view. Captures
- * a timestamped note and snapshots the active pane's asset. Association to a
- * trade is derived later (by timestamp) on the journal page — nothing is linked
- * at write time.
+ * Floating "quick note" button and popover on the trading view. A note goes to
+ * the open trade on the charted asset, or to the general journal when there is
+ * none; the row of buttons shows which and lets the user pick another.
  */
 export function JournalCapture() {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState('');
+  // Fixed when the popover opens: a trade that stops out while its note is being typed keeps the note.
+  const [target, setTarget] = useState<{ coin: string; book: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const activePane = useMarketStore(s => s.panes[s.activePaneId] ?? s.panes.primary);
   const coin = activePane?.asset ?? 'BTC';
-  const addJournalEntry = usePaperAccountsStore(s => s.addJournalEntry);
+  const { coins, book } = useOpenTrades();
+  const add = useJournalStore(s => s.add);
+
+  const show = () => {
+    setTarget(book && coins.includes(coin) ? { coin, book } : null);
+    setError(null);
+    setOpen(true);
+  };
+  const close = () => { setText(''); setOpen(false); };
 
   useEffect(() => {
     if (open) textareaRef.current?.focus();
   }, [open]);
 
-  const save = () => {
+  const save = async () => {
+    if (saving) return;
     if (!text.trim()) { setOpen(false); return; }
-    addJournalEntry(text, coin);
-    setText('');
-    setOpen(false);
+    setSaving(true);
+    setError(null);
+    try {
+      await add(target
+        ? { text, timestamp: appNow(), scope: 'trade', coin: target.coin, book: target.book }
+        : { text, timestamp: appNow(), scope: 'general', coin });
+      close();
+    } catch (e) {
+      setError(`Not saved: ${(e as Error).message}`);
+    } finally {
+      setSaving(false);
+    }
   };
 
+  const targets = [...new Set([...(target ? [target.coin] : []), ...coins])];
+
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') { setText(''); setOpen(false); }
+    if (e.key === 'Escape') close();
     // Cmd/Ctrl+Enter to save quickly.
-    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
+    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void save(); }
   };
 
   return (
@@ -42,8 +83,17 @@ export function JournalCapture() {
           background: '#141820', border: '1px solid #2a2f3e',
           boxShadow: '0 6px 24px rgba(0,0,0,0.5)', padding: 12,
         }}>
-          <div style={{ fontSize: 11, color: '#8a8f98', marginBottom: 6 }}>
-            Note · {coin} · now
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 6 }}>
+            <button style={targetBtn(target === null)} onClick={() => setTarget(null)}>General</button>
+            {targets.map(c => (
+              <button
+                key={c}
+                style={targetBtn(target?.coin === c)}
+                onClick={() => { const b = target?.coin === c ? target.book : book; if (b) setTarget({ coin: c, book: b }); }}
+              >
+                {c} trade
+              </button>
+            ))}
           </div>
           <textarea
             ref={textareaRef}
@@ -57,11 +107,12 @@ export function JournalCapture() {
               boxSizing: 'border-box', resize: 'vertical',
             }}
           />
+          {error && <div style={{ fontSize: 11, color: 'var(--down)', marginTop: 6 }}>{error}</div>}
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 8 }}>
             <span style={{ fontSize: 10, color: '#5a5f68' }}>⌘/Ctrl+Enter</span>
             <span style={{ display: 'flex', gap: 8 }}>
               <button
-                onClick={() => { setText(''); setOpen(false); }}
+                onClick={close}
                 style={{
                   background: 'transparent', border: '1px solid #2a2f3e', color: '#8a8f98',
                   padding: '4px 12px', fontSize: 12, cursor: 'pointer',
@@ -70,7 +121,8 @@ export function JournalCapture() {
                 Cancel
               </button>
               <button
-                onClick={save}
+                onClick={() => void save()}
+                disabled={saving}
                 style={{
                   background: '#3861fb', border: '1px solid #3861fb', color: '#fff',
                   padding: '4px 14px', fontSize: 12, fontWeight: 600, cursor: 'pointer',
@@ -83,7 +135,7 @@ export function JournalCapture() {
         </div>
       )}
       <button
-        onClick={() => setOpen(v => !v)}
+        onClick={() => (open ? setOpen(false) : show())}
         title="Quick journal note"
         style={{
           width: 44, height: 44, borderRadius: '50%',
@@ -98,3 +150,8 @@ export function JournalCapture() {
     </div>
   );
 }
+
+const targetBtn = (on: boolean): React.CSSProperties => ({
+  background: on ? '#2a2f3e' : 'transparent', border: '1px solid #2a2f3e',
+  color: on ? '#e1e4e8' : '#8a8f98', padding: '2px 8px', fontSize: 11, cursor: 'pointer',
+});

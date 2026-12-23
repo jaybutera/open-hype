@@ -22,6 +22,7 @@ export interface PaperAccount {
   openOrders: PaperOrder[];
   fills: LedgerEntry[];
   optionPositions?: OptionPositionJSON[];
+  /** Notes from before the journal moved to the dev server; imported once from here (useJournalStore). */
   journalEntries?: JournalEntry[];
 }
 
@@ -45,7 +46,6 @@ export function createDefaultAccount(): PaperAccount {
     openOrders: [],
     fills: [],
     optionPositions: [],
-    journalEntries: [],
   };
 }
 

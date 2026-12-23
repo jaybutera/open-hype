@@ -14,6 +14,10 @@ The `hl-chart` MCP server (`.mcp.json`, `scripts/hl-chart-mcp.mjs`) links this s
 
 Autonomous trading sessions (`scripts/sim.mjs`, and live sessions run the same way) take their method from `bot/`: mandate, top-down process, the one model they may trade, journaling, and profiles that assemble them. Every adjustment to how the bot trades is an edit to a file in `bot/`, committed to master. Do not put bot rules into Claude memory, a memory seed, a `--prompt` line, or this file. `bot/README.md` has the layout and how to run an experiment.
 
+## Journal
+
+`get_journal` returns the user's trades, live and paper, each with its entry and exit times (ET and ms), average prices, PnL, fees, fills and the notes the user wrote on it, plus the general journal of what they were thinking while in no trade. It works with the tab closed. Filter with `from`/`to`, `asset`, `mode`, `limit`. When the user asks to review a trade, a day or their habits, call it first, then `get_candles` for the price action around the trades. Quote their notes exactly. `specs/journal.md` has the HTTP API.
+
 ## GEX
 
 `get_gex` returns GEXBot dealer gamma for the charted asset's options (`xyz:SP500` is SPX, `xyz:XYZ100` is NDX, `xyz:TSLA` is TSLA, `BTC` is IBIT rescaled to BTC prices by BTC's 1m close at the reading over IBIT spot, with the factor in `proxy`; pass `ticker` for anything else, `IBIT` for unscaled): zero gamma, the major positive/negative strikes by volume and OI, net GEX, and per-strike rows. The dev server holds the key (`GEXBOT_API_KEY` in `.env`) and caches 60s. The chart's `GEX` toolbar buttons draw the same data; `get_chart_view.gex` says what the user has on. Quote the `asOf` time when the reading is from before the current session; the feed freezes at the 16:00 ET close.

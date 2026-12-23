@@ -8,6 +8,7 @@ import { useReplayStore } from './store/useReplayStore.ts';
 import { usePaperEngine } from './hooks/useEngine.ts';
 import { useWebSocket } from './hooks/useWebSocket.ts';
 import { useLiveAccountSync } from './hooks/useLiveAccountSync.ts';
+import { startJournalSync } from './store/useJournalStore.ts';
 import { startAiLink } from './services/ai/link.ts';
 
 function useHashRoute() {
@@ -62,6 +63,8 @@ function AppInner() {
   useEffect(() => {
     startAiLink(engine);
   }, [engine]);
+
+  useEffect(() => startJournalSync(), []);
 
   useEffect(() => {
     const init = async () => {

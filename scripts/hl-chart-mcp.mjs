@@ -186,6 +186,30 @@ const TOOLS = [
     },
   },
   {
+    name: 'get_journal',
+    description: [
+      'The user\'s trading journal: every perp trade with the notes the user wrote on it, plus the general journal (what they were',
+      'thinking while in no trade), newest first. Works with the chart tab closed; live trades are read from Hyperliquid fills.',
+      'Each trade is one round trip, flat to flat: side, entry and exit time (ET and ms) and first/last price, size-weighted',
+      'avgEntry/avgExit, maxSize, pnl (before fees), fees, netPnl, its fills, and its notes with their times; `afterExit` marks a',
+      'note added once the trade was over. `exit: null` is a trade still open. Funding is not included. `partial` means the position',
+      'was opened before the first known fill. A `books` row with `error` could not be updated: its trades are as of `syncedAt`.',
+      'For the price action around a trade, call get_candles with its times. Notes are the user\'s own words; quote them exactly.',
+    ].join(' '),
+    inputSchema: {
+      type: 'object',
+      properties: {
+        from: { ...WINDOW_TIME, description: 'Only trades open, and notes written, at or after this: UTC ms, ISO-8601 with zone, or "YYYY-MM-DD HH:MM ET".' },
+        to: { ...WINDOW_TIME, description: 'Window end, same formats. Default: no end.' },
+        asset: { type: 'string', description: 'Only this asset, e.g. HYPE or xyz:SP500. General notes written on another asset\'s chart are left out.' },
+        mode: { enum: ['paper', 'live'], description: 'Only trades of this mode. Default: both.' },
+        limit: { type: 'integer', minimum: 1, maximum: 1000, description: 'Most recent trades, and most recent general notes, to return. Default 50 each.' },
+        fills: { type: 'boolean', description: 'Include each trade\'s fills. Default true.' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'get_gex',
     description: [
       'Dealer gamma exposure per strike from GEXBot (classic feed), via the dev server, which holds the key and caches 60s.',
@@ -800,6 +824,40 @@ async function callTool(name, args = {}) {
       }));
     return textResult({ signals: rows });
   }
+  if (name === 'get_journal') {
+    const q = new URLSearchParams();
+    if (args.from !== undefined) q.set('from', String(parseTime(args.from, 'from')));
+    if (args.to !== undefined) q.set('to', String(parseTime(args.to, 'to')));
+    if (args.asset) q.set('coin', args.asset);
+    if (args.mode) q.set('mode', args.mode);
+    const limit = args.limit ?? 50;
+    // One more than asked, to say when something was left out.
+    q.set('limit', String(limit + 1));
+    const { status, json } = await http('GET', `/api/journal?${q}`);
+    if (status !== 200) return textResult({ status, ...json }, true);
+    const round = n => (n === null ? null : Number(n.toPrecision(10)));
+    const note = (n, exit = null) => ({
+      id: n.id, t: n.timestamp, time: etOf(n.timestamp), text: n.text,
+      ...(exit !== null && n.timestamp > exit ? { afterExit: true } : {}),
+    });
+    const clipped = json.trades.length > limit || json.general.length > limit;
+    return textResult({
+      books: json.books.map(b => ({ ...b, syncedAt: b.syncedAt ? etOf(b.syncedAt) : null })),
+      ...(clipped ? { clipped: `only the most recent ${limit} trades and ${limit} general notes; raise limit or set from/to for the rest` } : {}),
+      trades: json.trades.slice(0, limit).map(t => ({
+        id: t.id, mode: t.mode, asset: t.coin, side: t.direction, ...(t.partial ? { partial: true } : {}),
+        entry: { t: t.entryTime, time: etOf(t.entryTime), px: t.entryPx },
+        exit: t.exitTime === null ? null : { t: t.exitTime, time: etOf(t.exitTime), px: t.exitPx },
+        avgEntry: round(t.avgEntryPx), avgExit: round(t.avgExitPx), maxSize: t.maxSize,
+        pnl: round(t.realizedPnl), fees: round(t.fees), netPnl: round(t.realizedPnl - t.fees),
+        ...(args.fills === false ? {} : {
+          fills: t.fills.map(f => ({ t: f.timestamp, time: etOf(f.timestamp), dir: f.dir ?? f.side, size: Number(f.size), px: Number(f.price), pnl: Number(f.realizedPnl), fee: Number(f.fee) })),
+        }),
+        notes: t.notes.map(n => note(n, t.exitTime)),
+      })),
+      general: json.general.slice(0, limit).map(n => ({ ...note(n), ...(n.coin ? { chart: n.coin } : {}) })),
+    });
+  }
   if (name === 'clear_overlays') {
     const q = args.id ? `?id=${encodeURIComponent(args.id)}` : '';
     const { status, json } = await http('DELETE', `/api/ai/overlays${q}`);
@@ -862,7 +920,7 @@ async function handle(msg) {
           protocolVersion: params?.protocolVersion || '2025-06-18',
           capabilities: { tools: {} },
           serverInfo: SERVER_INFO,
-          instructions: 'Reads the user\'s open Hyperliquid chart (get_chart_view) and candles for any asset, interval and window (get_candles), pushes toggleable overlay sets onto it (push_overlays), arms price alerts (set_alert) that wake this session when they fire, and places trades through the open app (propose_order, propose_tpsl, propose_cancel, propose_close), which signs and sends them, by default without a confirm click.',
+          instructions: 'Reads the user\'s open Hyperliquid chart (get_chart_view), candles for any asset, interval and window (get_candles), and the user\'s trades with their journal notes (get_journal), pushes toggleable overlay sets onto it (push_overlays), arms price alerts (set_alert) that wake this session when they fire, and places trades through the open app (propose_order, propose_tpsl, propose_cancel, propose_close), which signs and sends them, by default without a confirm click.',
         });
       case 'notifications/initialized':
       case 'notifications/cancelled':
