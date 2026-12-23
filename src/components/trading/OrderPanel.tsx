@@ -48,9 +48,11 @@ export function OrderPanel({ engine }: Props) {
   const setSizeUsdc = useSettingsStore(s => s.setSizeUsdc);
   const side = useSettingsStore(s => s.side);
   const setSide = useSettingsStore(s => s.setSide);
-  const [orderType, setOrderType] = useState<'limit' | 'market'>('limit');
+  const orderType = useSettingsStore(s => s.orderType);
+  const setOrderType = useSettingsStore(s => s.setOrderType);
   const [price, setPrice] = useState('');
-  const [reduceOnly, setReduceOnly] = useState(false);
+  const reduceOnly = useSettingsStore(s => s.reduceOnly);
+  const setReduceOnly = useSettingsStore(s => s.setReduceOnly);
   const [tpPrice, setTpPrice] = useState('');
   const [slPrice, setSlPrice] = useState('');
   const [error, setError] = useState<string | null>(null);

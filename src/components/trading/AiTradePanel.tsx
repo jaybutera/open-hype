@@ -8,6 +8,7 @@ import { describeAction, isOpen, type TradeProposal } from '../../services/ai/tr
 import { previewTrade, executeTrade, type TradePreview } from '../../services/ai/tradeExec.ts';
 import { formatEt } from '../../utils/chartTime.ts';
 import { LiveOrderConfirm } from './LiveOrderConfirm.tsx';
+import { useRemembered } from '../../hooks/useRemembered.ts';
 
 /** Finished proposals stay listed this long. */
 const RECENT_MS = 10 * 60_000;
@@ -157,7 +158,7 @@ export function AiTradePanel() {
   const autoConfirm = useAiTradeStore(s => s.autoConfirm);
   const setAutoConfirm = useAiTradeStore(s => s.setAutoConfirm);
   const [, setNow] = useState(0);
-  const [hidden, setHidden] = useState<string[]>([]);
+  const [hidden, setHidden] = useRemembered<string[]>('hl-ai-trades-hidden', []);
 
   // Re-render so finished rows age out.
   useEffect(() => {
@@ -195,7 +196,7 @@ export function AiTradePanel() {
           <button
             className="btn-inline"
             aria-label="Dismiss"
-            onClick={() => setHidden(h => [...h, t.id])}
+            onClick={() => setHidden(h => [...h, t.id].slice(-50))}
             style={{ marginLeft: 'auto', fontSize: 11, color: '#555' }}
           >
             ×

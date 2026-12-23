@@ -1,5 +1,9 @@
 # hl-frontend
 
+## UI settings
+
+Leaving a page unmounts it, so any toggle, tab, filter or collapsed state the user sets goes through `useRemembered(key, initial)` (`src/hooks/useRemembered.ts`), which keeps it in the browser. Plain `useState` is for open menus and typed text.
+
 ## Talking about the chart
 
 The `hl-chart` MCP server (`.mcp.json`, `scripts/hl-chart-mcp.mjs`) links this session to the chart the user has open in the running dev server.

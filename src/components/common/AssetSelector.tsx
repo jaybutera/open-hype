@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { StablePrice } from './StablePrice.tsx';
+import { useRemembered } from '../../hooks/useRemembered.ts';
 import { useMarketStore, type AssetCategory, type CategorizedAsset } from '../../store/useMarketStore.ts';
 import { useSettingsStore } from '../../store/useSettingsStore.ts';
 
@@ -16,7 +17,7 @@ export function AssetSelector() {
 
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
-  const [tab, setTab] = useState<AssetCategory | 'favorites'>('perps');
+  const [tab, setTab] = useRemembered<AssetCategory | 'favorites'>('hl-asset-tab', 'perps', t => ['perps', 'xyz', 'favorites'].includes(t));
   const dropdownRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
 

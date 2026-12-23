@@ -72,6 +72,9 @@ interface SettingsStore {
   /** ...or once the mid has moved this many percent against the position. */
   chaseMaxAdversePct: number;
   side: Side;
+  /** Order form: kept while moving between pages; a reload starts at limit, not reduce-only. */
+  orderType: 'limit' | 'market';
+  reduceOnly: boolean;
   favorites: string[];
   setMode: (m: 'paper' | 'live') => void;
   setLeverage: (l: number) => void;
@@ -82,6 +85,8 @@ interface SettingsStore {
   setMakerTp: (v: { makerTp?: boolean; tpLeadPct?: number }) => void;
   setChase: (v: { chaseTimeoutSec?: number; chaseMaxAdversePct?: number }) => void;
   setSide: (s: Side) => void;
+  setOrderType: (t: 'limit' | 'market') => void;
+  setReduceOnly: (v: boolean) => void;
   toggleFavorite: (coin: string) => void;
   isFavorite: (coin: string) => boolean;
 }
@@ -96,6 +101,8 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
   ...loadChase(),
   ...loadMakerTp(),
   side: 'buy',
+  orderType: 'limit',
+  reduceOnly: false,
   favorites: loadFavorites(),
   setMode: (mode) => {
     try { localStorage.setItem(MODE_KEY, mode); } catch {}
@@ -128,6 +135,8 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
     set(next);
   },
   setSide: (side) => set({ side }),
+  setOrderType: (orderType) => set({ orderType }),
+  setReduceOnly: (reduceOnly) => set({ reduceOnly }),
   toggleFavorite: (coin) => {
     const favs = get().favorites;
     const next = favs.includes(coin)

@@ -34,6 +34,7 @@ import { lookbackLabel, lookbacksFor } from '../../services/gex/lookbacks.ts';
 import { useGexStore } from '../../store/useGexStore.ts';
 import { useGexFeed } from '../../services/gex/useGexFeed.ts';
 import { gexLevelSet } from '../../services/gex/levels.ts';
+import { useRemembered } from '../../hooks/useRemembered.ts';
 
 /** Max candles a snapshot carries (the most recent visible ones). */
 const SNAPSHOT_MAX_BARS = 600;
@@ -47,9 +48,6 @@ interface Props {
   engine: PaperEngine;
   paneId?: PaneId;
 }
-
-const VOLUME_KEY = 'hl-volume';
-const TOOLBOX_KEY = 'hl-draw-toolbox';
 
 /** Chart-time points of a drawing as the store keeps them, in UTC ms. */
 const toStored = (d: TrendPoints) => ({
@@ -95,14 +93,12 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
   const fibPrimitiveRef = useRef<FibPrimitive | null>(null);
   const trendPrimitiveRef = useRef<TrendLinePrimitive | null>(null);
   const hlinePrimitivesRef = useRef<Map<string, HLinePrimitive>>(new Map());
-  const [sessionsOn, setSessionsOn] = useState(true);
-  const [alertsOn, setAlertsOn] = useState(true);
-  const [volumeOn, setVolumeOn] = useState(() => {
-    try { return localStorage.getItem(VOLUME_KEY) === '1'; } catch { return false; }
-  });
-  const [toolboxOpen, setToolboxOpen] = useState(() => {
-    try { return localStorage.getItem(TOOLBOX_KEY) === '1'; } catch { return false; }
-  });
+  // Each pane of the split view keeps its own toggles.
+  const keyOf = (name: string) => (paneId === 'primary' ? name : `${name}:${paneId}`);
+  const [sessionsOn, setSessionsOn] = useRemembered(keyOf('hl-sessions'), true);
+  const [alertsOn, setAlertsOn] = useRemembered(keyOf('hl-alert-lines'), true);
+  const [volumeOn, setVolumeOn] = useRemembered(keyOf('hl-volume'), false);
+  const [toolboxOpen, setToolboxOpen] = useRemembered(keyOf('hl-draw-toolbox'), false);
   /** Armed drawing tool; resets to 'none' once the drawing is placed. */
   const [tool, setTool] = useState<DrawTool>('none');
   /** First point of the fib or line being drawn: price, chart time, and where it was clicked. */
@@ -353,12 +349,7 @@ export function TradingChart({ engine, paneId = 'primary' }: Props) {
 
   useEffect(() => {
     volumeSeriesRef.current?.applyOptions({ visible: volumeOn });
-    try { localStorage.setItem(VOLUME_KEY, volumeOn ? '1' : '0'); } catch {}
   }, [volumeOn]);
-
-  useEffect(() => {
-    try { localStorage.setItem(TOOLBOX_KEY, toolboxOpen ? '1' : '0'); } catch {}
-  }, [toolboxOpen]);
 
   // Fibs for this asset, from the drawing store (UTC ms) into chart time for the primitive
   useEffect(() => {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRemembered } from '../../hooks/useRemembered.ts';
 
 const HEIGHT_KEY = 'hl-bottom-height';
-const COLLAPSED_KEY = 'hl-bottom-collapsed';
 /** Height of the bar left when the dock is collapsed; holds the expand button. */
 const COLLAPSED_HEIGHT = 18;
 const DEFAULT_HEIGHT = 260;
@@ -20,14 +20,6 @@ function saveHeight(h: number) {
   try { localStorage.setItem(HEIGHT_KEY, String(Math.round(h))); } catch {}
 }
 
-function loadCollapsed(): boolean {
-  try { return localStorage.getItem(COLLAPSED_KEY) === '1'; } catch { return false; }
-}
-
-function saveCollapsed(v: boolean) {
-  try { localStorage.setItem(COLLAPSED_KEY, v ? '1' : '0'); } catch {}
-}
-
 const clamp = (h: number) => Math.max(MIN_HEIGHT, Math.min(h, window.innerHeight - MIN_CHART));
 
 const toggleStyle = {
@@ -40,8 +32,8 @@ const toggleStyle = {
 /** Bottom dock with a drag handle on its top edge and a collapse toggle; height and collapsed state are remembered across reloads. */
 export function ResizableBottom({ children }: { children: ReactNode }) {
   const [height, setHeight] = useState(() => clamp(loadHeight()));
-  const [collapsed, setCollapsed] = useState(loadCollapsed);
-  const toggle = () => setCollapsed(c => { saveCollapsed(!c); return !c; });
+  const [collapsed, setCollapsed] = useRemembered('hl-bottom-collapsed', false);
+  const toggle = () => setCollapsed(c => !c);
   const drag = useRef<{ startY: number; startH: number } | null>(null);
 
   useEffect(() => {
