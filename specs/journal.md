@@ -14,7 +14,7 @@ A trade's `notes` are (`tradesFor` in `src/services/journal/book.ts`):
 
 ## Page
 
-One scrolling page of New York days, today first, each with its notes, trade opens and trade closes in order, and the positions carried in from the day before. A date picker on the day header jumps further. The trade index stays on the left. A trade opens from either as its chart with its own part of the timeline below.
+One scrolling page of New York days, today first, each with its notes, trade opens and trade closes in order, and the positions carried in from the day before. The date picker in the top bar jumps further. Notes are the prominent text; trade rows stay muted. The trade index stays on the left. A trade opens from either as its chart with its own part of the timeline below.
 
 ## Trades
 
