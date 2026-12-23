@@ -235,11 +235,13 @@ export function JournalChart({ trade }: Props) {
         if (side === 'older') { first = from; if (added === 0) olderDone = true; }
         else { last = to; if (to >= Date.now() - barMs) newerDone = true; }
         if (added === 0) return;
-        // Prepending shifts every logical index; keep the view on the same bars.
+        // Keep the view on the same bars: prepending shifts every logical index, and
+        // appending makes the chart follow the newest bar, away from the trade.
         const range = chart.timeScale().getVisibleLogicalRange();
         publish();
-        if (side === 'older' && range) {
-          chart.timeScale().setVisibleLogicalRange({ from: range.from + added, to: range.to + added });
+        if (range) {
+          const shift = side === 'older' ? added : 0;
+          chart.timeScale().setVisibleLogicalRange({ from: range.from + shift, to: range.to + shift });
         }
       } catch {
         // Leave the loaded bars as they are; the next pan retries.
