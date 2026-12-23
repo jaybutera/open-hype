@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { PnlCalendar } from '../PnlCalendar.tsx';
 import { usePaperAccountsStore } from '../../../store/usePaperAccountsStore.ts';
+import { useJournalStore } from '../../../store/useJournalStore.ts';
+import { useSettingsStore } from '../../../store/useSettingsStore.ts';
+import type { JournalTrade } from '../../../services/journal/types.ts';
 import type { LedgerEntry, LedgerKind } from '../../../engine/paper/ledger.ts';
 
 // --- factories ------------------------------------------------------------
@@ -453,5 +456,44 @@ describe('PnlCalendar — spread group rendering', () => {
     // Last cell is the PnL column.
     const pnlCell = cells[cells.length - 1];
     expect(pnlCell.textContent).toBe('-');
+  });
+});
+
+describe('PnlCalendar live mode', () => {
+  const trade = (book: string, fills: LedgerEntry[]) => ({ book, mode: 'live', fills }) as unknown as JournalTrade;
+  const book = (id: string, name: string) => ({ id, mode: 'live' as const, name, syncedAt: 1 });
+
+  beforeEach(() => {
+    localStorage.removeItem('hl-pnl-mode');
+    localStorage.removeItem('hl-pnl-live-book');
+    const ts = tsInCurrentMonth();
+    const flip = makeFill({ id: 'flip', realizedPnl: '40', fee: '1', timestamp: ts });
+    useJournalStore.setState({
+      loaded: true, error: null, refresh: vi.fn(async () => {}),
+      books: [book('live:0xa', 'Live A'), book('live:0xb', 'Live B')],
+      trades: [
+        trade('live:0xa', [flip]), trade('live:0xa', [flip]),
+        trade('live:0xb', [makeFill({ id: 'b', realizedPnl: '-7', timestamp: ts })]),
+      ],
+    });
+  });
+
+  it('shows live fills, counts a flip once, and leaves the trading mode alone', () => {
+    render(<PnlCalendar />);
+    expect(screen.getByText('$0.00', { selector: 'b[style*="--up"]' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Live' }));
+    expect(screen.getByText('$40.00')).toBeInTheDocument();
+    expect(screen.getByText('1 trade')).toBeInTheDocument();
+    expect(useSettingsStore.getState().mode).toBe('paper');
+  });
+
+  it('switches live account and remembers live mode', () => {
+    const { unmount } = render(<PnlCalendar />);
+    fireEvent.click(screen.getByRole('button', { name: 'Live' }));
+    fireEvent.change(screen.getByLabelText('Live account'), { target: { value: 'live:0xb' } });
+    expect(screen.getByText('$-7.00')).toBeInTheDocument();
+    unmount();
+    render(<PnlCalendar />);
+    expect(screen.getByText('$-7.00')).toBeInTheDocument();
   });
 });

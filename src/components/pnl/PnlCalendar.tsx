@@ -1,5 +1,10 @@
-import { useState, useMemo, Fragment } from 'react';
+import { useEffect, useState, useMemo, Fragment } from 'react';
 import { usePaperAccountsStore } from '../../store/usePaperAccountsStore.ts';
+import { liveBookId, useJournalStore } from '../../store/useJournalStore.ts';
+import { useSettingsStore } from '../../store/useSettingsStore.ts';
+import { selectActiveAccount, useWalletStore } from '../../store/useWalletStore.ts';
+import { useRemembered } from '../../hooks/useRemembered.ts';
+import type { JournalTrade } from '../../services/journal/types.ts';
 import type { LedgerEntry, LedgerKind } from '../../engine/paper/ledger.ts';
 import { formatContractLabel } from '../../services/options/occSymbol.ts';
 import {
@@ -94,9 +99,40 @@ function getMonthDays(year: number, month: number): { date: Date; inMonth: boole
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+const POLL_MS = 10_000;
+const MODES = ['paper', 'live'] as const;
+type Mode = typeof MODES[number];
+
+/** Every fill of one account, oldest first. A fill that flips a position is in two trades; count it once. */
+function fillsOfBook(trades: JournalTrade[], bookId: string | undefined): LedgerEntry[] {
+  const byId = new Map<string, LedgerEntry>();
+  for (const t of trades) if (t.book === bookId) for (const f of t.fills) byId.set(f.id, f);
+  return [...byId.values()].sort((a, b) => a.timestamp - b.timestamp);
+}
+
 export function PnlCalendar() {
+  // Which account's PnL is shown. Separate from the trading mode, which this page never changes.
+  const [mode, setMode] = useRemembered<Mode>('hl-pnl-mode', useSettingsStore.getState().mode, m => MODES.includes(m));
+  const live = mode === 'live';
   const account = usePaperAccountsStore(s => s.getActiveAccount());
-  const fills = account.fills;
+
+  // Live fills come from the journal on the dev server, which keeps the whole history it has read.
+  const { books, trades, loaded, error, refresh } = useJournalStore();
+  useEffect(() => {
+    if (!live) return;
+    void refresh();
+    const id = setInterval(() => { if (!document.hidden) void refresh(); }, POLL_MS);
+    return () => clearInterval(id);
+  }, [live, refresh]);
+  const address = useWalletStore(selectActiveAccount);
+  const [pickedBook, setPickedBook] = useRemembered('hl-pnl-live-book', '');
+  const liveBooks = books.filter(b => b.mode === 'live');
+  const book = liveBooks.find(b => b.id === pickedBook)
+    ?? liveBooks.find(b => address && b.id === liveBookId(address))
+    ?? liveBooks[0];
+  const bookId = book?.id;
+  const liveFills = useMemo(() => fillsOfBook(trades, bookId), [trades, bookId]);
+  const fills = live ? liveFills : account.fills;
 
   const now = new Date();
   const [year, setYear] = useState(now.getFullYear());
@@ -167,9 +203,40 @@ export function PnlCalendar() {
         >
           Journal &rarr;
         </a>
-        <span style={{ fontSize: 12, color: '#8a8f98' }}>
-          {account.name}
-        </span>
+        <div role="group" aria-label="PnL account type" style={{ display: 'flex' }}>
+          {MODES.map(m => (
+            <button
+              key={m}
+              aria-pressed={mode === m}
+              onClick={() => setMode(m)}
+              style={{
+                fontSize: 12, fontWeight: 700, padding: '4px 12px', cursor: 'pointer', borderRadius: 0,
+                color: mode === m ? '#0d1117' : '#8a8f98',
+                background: mode !== m ? 'transparent' : m === 'live' ? 'var(--up)' : '#f0b90b',
+                border: '1px solid #2a2f3e',
+              }}
+            >
+              {m === 'live' ? 'Live' : 'Paper'}
+            </button>
+          ))}
+        </div>
+        {live && liveBooks.length > 1 ? (
+          <select
+            aria-label="Live account" value={bookId} onChange={e => setPickedBook(e.target.value)}
+            style={{ fontSize: 12, padding: '4px 8px', background: '#141820', color: '#e1e4e8', border: '1px solid #2a2f3e', borderRadius: 0 }}
+          >
+            {liveBooks.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+          </select>
+        ) : (
+          <span style={{ fontSize: 12, color: '#8a8f98' }}>
+            {!live ? account.name : book ? book.name : loaded ? 'No live account yet. Connect a wallet on the trading page.' : error ? '' : 'Loading…'}
+          </span>
+        )}
+        {live && (error || book?.error) && (
+          <span style={{ fontSize: 12, color: 'var(--down)' }}>
+            {error ? `Live trades not loaded: ${error}` : `Live trades not up to date: ${book?.error}`}
+          </span>
+        )}
       </div>
 
       {/* Month summary */}
