@@ -480,7 +480,7 @@ describe('PnlCalendar live mode', () => {
 
   it('shows live fills, counts a flip once, and leaves the trading mode alone', () => {
     render(<PnlCalendar />);
-    expect(screen.getByText('$0.00', { selector: 'b[style*="--up"]' })).toBeInTheDocument();
+    expect(screen.getByText(/Monthly PnL/).querySelector('b')).toHaveTextContent('$0.00');
     fireEvent.click(screen.getByRole('button', { name: 'Live' }));
     expect(screen.getByText('$40.00')).toBeInTheDocument();
     expect(screen.getByText('1 trade')).toBeInTheDocument();
@@ -495,5 +495,26 @@ describe('PnlCalendar live mode', () => {
     unmount();
     render(<PnlCalendar />);
     expect(screen.getByText('$-7.00')).toBeInTheDocument();
+  });
+});
+
+describe('PnlCalendar day colors', () => {
+  beforeEach(() => {
+    localStorage.removeItem('hl-pnl-mode');
+  });
+
+  it('shows a day with only opening fills in grey, without a plus sign', () => {
+    seedFills([makeFill({ timestamp: tsInCurrentMonth(), realizedPnl: '0' })]);
+    render(<PnlCalendar />);
+    const amount = screen.getByText('0.00');
+    expect(amount.style.color).toBe('rgb(138, 143, 152)');
+    expect(amount.parentElement!.style.background).toBe('rgb(20, 24, 32)');
+    expect(screen.queryByText('+0.00')).toBeNull();
+  });
+
+  it('keeps gains green', () => {
+    seedFills([makeFill({ timestamp: tsInCurrentMonth(), realizedPnl: '12.5' })]);
+    render(<PnlCalendar />);
+    expect(screen.getByText('+12.50').style.color).toBe('var(--up)');
   });
 });
