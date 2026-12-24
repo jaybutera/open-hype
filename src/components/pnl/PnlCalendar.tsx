@@ -29,6 +29,22 @@ function optionSideColor(kind: LedgerKind | undefined, side: 'buy' | 'sell'): st
   return side === 'buy' ? 'var(--up)' : 'var(--down)';
 }
 
+/** True when the amount displays as 0.00, e.g. a day with only opening fills. */
+function isFlat(n: number): boolean {
+  return Math.abs(n) < 0.005;
+}
+
+function pnlColor(n: number): string {
+  if (isFlat(n)) return '#8a8f98';
+  return n > 0 ? 'var(--up)' : 'var(--down)';
+}
+
+/** Two decimals with a leading + on gains; flat amounts carry no sign. */
+function fmtPnl(n: number, unit = ''): string {
+  if (isFlat(n)) return `${unit}0.00`;
+  return `${n > 0 ? '+' : ''}${unit}${n.toFixed(2)}`;
+}
+
 function fmtSignedDollars(n: number): string {
   const abs = Math.abs(n).toFixed(2);
   if (n > 0) return `+$${abs}`;
@@ -246,7 +262,7 @@ export function PnlCalendar() {
       }}>
         <span>
           Monthly PnL:{' '}
-          <b style={{ color: monthTotals.pnl >= 0 ? 'var(--up)' : 'var(--down)' }}>
+          <b style={{ color: pnlColor(monthTotals.pnl) }}>
             ${monthTotals.pnl.toFixed(2)}
           </b>
         </span>
@@ -291,15 +307,15 @@ export function PnlCalendar() {
             const isToday = dateStr === now.toLocaleDateString('en-CA');
 
             let bgColor = '#141820';
-            if (hasTrades) {
-              bgColor = pnl >= 0 ? 'color-mix(in srgb, var(--up) 9%, transparent)' : 'color-mix(in srgb, var(--down) 9%, transparent)';
+            if (hasTrades && !isFlat(pnl)) {
+              bgColor = `color-mix(in srgb, ${pnlColor(pnl)} 9%, transparent)`;
             }
             if (isSelected) {
-              bgColor = pnl >= 0 ? 'color-mix(in srgb, var(--up) 19%, transparent)' : 'color-mix(in srgb, var(--down) 19%, transparent)';
+              bgColor = `color-mix(in srgb, ${pnlColor(pnl)} 19%, transparent)`;
             }
 
             let borderColor = '#1a1f2e';
-            if (isSelected) borderColor = pnl >= 0 ? 'var(--up)' : 'var(--down)';
+            if (isSelected) borderColor = pnlColor(pnl);
             else if (isToday) borderColor = '#3861fb';
 
             return (
@@ -327,9 +343,9 @@ export function PnlCalendar() {
                   <>
                     <div style={{
                       fontSize: 14, fontWeight: 700, marginTop: 4,
-                      color: pnl >= 0 ? 'var(--up)' : 'var(--down)',
+                      color: pnlColor(pnl),
                     }}>
-                      {pnl >= 0 ? '+' : ''}{pnl.toFixed(2)}
+                      {fmtPnl(pnl)}
                     </div>
                     <div style={{ fontSize: 10, color: '#8a8f98', marginTop: 2 }}>
                       {data!.trades.length} trade{data!.trades.length !== 1 ? 's' : ''}
@@ -362,9 +378,9 @@ export function PnlCalendar() {
               </span>
               <span style={{
                 fontWeight: 700, fontSize: 14,
-                color: selectedData.pnl >= 0 ? 'var(--up)' : 'var(--down)',
+                color: pnlColor(selectedData.pnl),
               }}>
-                PnL: {selectedData.pnl >= 0 ? '+' : ''}${selectedData.pnl.toFixed(2)}
+                PnL: {fmtPnl(selectedData.pnl, '$')}
               </span>
             </div>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -427,7 +443,7 @@ export function PnlCalendar() {
                         </td>
                         <td style={{
                           textAlign: 'right', padding: '6px 16px',
-                          color: pnl >= 0 ? 'var(--up)' : 'var(--down)',
+                          color: pnlColor(pnl),
                           fontWeight: 600,
                         }}>
                           {pnl !== 0 ? `$${pnl.toFixed(2)}` : '-'}
@@ -472,7 +488,7 @@ export function PnlCalendar() {
                         </td>
                         <td style={{
                           textAlign: 'right', padding: '6px 16px',
-                          color: showPnl ? (pnl >= 0 ? 'var(--up)' : 'var(--down)') : '#8a8f98',
+                          color: showPnl ? pnlColor(pnl) : '#8a8f98',
                           fontWeight: 600,
                         }}>
                           {showPnl && pnl !== 0 ? `$${pnl.toFixed(2)}` : '-'}
@@ -515,7 +531,7 @@ export function PnlCalendar() {
                             </td>
                             <td style={{
                               textAlign: 'right', padding: '6px 16px',
-                              color: lp >= 0 ? 'var(--up)' : 'var(--down)',
+                              color: pnlColor(lp),
                               fontWeight: 500,
                             }}>
                               {lp !== 0 ? `$${lp.toFixed(2)}` : '-'}
