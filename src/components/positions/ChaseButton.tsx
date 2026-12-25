@@ -19,7 +19,7 @@ export function ChaseButton({ mode, coin, engine, disabled, confirm }: {
   if (state?.phase === 'chasing') {
     const secs = Math.floor((Date.now() - state.startedAt) / 1000);
     return (
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2, verticalAlign: 'bottom' }}>
         <span data-testid={`chase-status-${coin}`} style={{ fontSize: 11, color: '#f0b90b', whiteSpace: 'nowrap' }} title={state.message}>
           {state.px ? `Limit ${state.px}` : 'Placing…'} · {secs}s
         </span>
@@ -36,7 +36,7 @@ export function ChaseButton({ mode, coin, engine, disabled, confirm }: {
   }
 
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+    <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: 2, verticalAlign: 'bottom' }}>
       {state && (
         <span data-testid={`chase-status-${coin}`} title={state.message}
           style={{ fontSize: 11, color: state.phase === 'failed' ? 'var(--down)' : '#8a8f98', whiteSpace: 'nowrap' }}>

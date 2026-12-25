@@ -1,5 +1,6 @@
 import { tpOrderType, paperExitPx } from '../../services/tpOrder.ts';
 import { ChaseButton } from './ChaseButton.tsx';
+import { ORDERS_SECTION_STYLE, POSITIONS_SECTION_STYLE, POSITION_TABLE_STYLE, PositionCols } from './positionColumns.tsx';
 import { useState } from 'react';
 import { useSettingsStore } from '../../store/useSettingsStore.ts';
 import { useAccountStore } from '../../store/useAccountStore.ts';
@@ -69,29 +70,33 @@ function TpSlInput({ position, engine, allMids }: {
   }
 
   return (
-    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center' }}>
+      <span style={{ display: 'inline-flex', gap: 4 }}>
       <input
         value={tp}
         onChange={e => setTp(e.target.value)}
         placeholder="TP"
         style={{
-          width: 70, padding: '3px 6px', fontSize: 11, background: '#1a1f2e',
+          width: 62, boxSizing: 'border-box', padding: '3px 6px', fontSize: 11, background: '#1a1f2e',
           border: '1px solid #2a2f3e', borderRadius: 0, color: 'var(--up)', outline: 'none',
         }}
         onKeyDown={e => e.key === 'Enter' && handleSetTp()}
       />
       <button className="btn-tp-set" onClick={handleSetTp} style={{ padding: '3px 6px' }}>Set</button>
+      </span>
+      <span style={{ display: 'inline-flex', gap: 4 }}>
       <input
         value={sl}
         onChange={e => setSl(e.target.value)}
         placeholder="SL"
         style={{
-          width: 70, padding: '3px 6px', fontSize: 11, background: '#1a1f2e',
+          width: 62, boxSizing: 'border-box', padding: '3px 6px', fontSize: 11, background: '#1a1f2e',
           border: '1px solid #2a2f3e', borderRadius: 0, color: 'var(--down)', outline: 'none',
         }}
         onKeyDown={e => e.key === 'Enter' && handleSetSl()}
       />
       <button className="btn-sl-set" onClick={handleSetSl} style={{ padding: '3px 6px' }}>Set</button>
+      </span>
     </div>
   );
 }
@@ -137,7 +142,7 @@ export function PositionTable({ engine }: Props) {
 
       <div style={{ display: 'flex' }}>
         {/* Positions section */}
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={POSITIONS_SECTION_STYLE}>
           <div style={{
             padding: '8px 16px', fontWeight: 600, color: '#e1e4e8',
             borderBottom: '1px solid #1a1f2e', fontSize: 13,
@@ -149,7 +154,8 @@ export function PositionTable({ engine }: Props) {
               No open positions
             </div>
           ) : (
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <table style={POSITION_TABLE_STYLE}>
+              <PositionCols />
               <thead>
                 <tr style={{ color: '#8a8f98', fontSize: 11 }}>
                   <th style={{ padding: '6px 16px', textAlign: 'left' }}>Asset</th>
@@ -242,7 +248,7 @@ export function PositionTable({ engine }: Props) {
         </div>
 
         {/* Orders section */}
-        <div style={{ flex: 1, minWidth: 0, borderLeft: '1px solid #1a1f2e' }}>
+        <div style={ORDERS_SECTION_STYLE}>
           <div style={{
             padding: '8px 16px', fontWeight: 600, color: '#e1e4e8',
             borderBottom: '1px solid #1a1f2e', fontSize: 13,
