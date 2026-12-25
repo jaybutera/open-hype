@@ -115,25 +115,6 @@ describe('chart trade box Execute', () => {
     expect(sl.orderType.trigger).toMatchObject({ isMarket: true, tpsl: 'sl' });
   });
 
-  it('live: a setup with several TPs is refused before anything is sent', async () => {
-    useSettingsStore.setState({ mode: 'live' });
-    useTradeSetupStore.setState({
-      activeSetups: [{ ...SETUP, tps: [{ id: 'a', price: 59300, pct: 50 }, { id: 'b', price: 59500, pct: 50 }] }],
-    });
-    const net = stubHyperliquidFetch();
-    const owner = new Wallet('0x' + '58'.repeat(32)).address;
-    act(() => useWalletStore.getState().connectApiKey(new Wallet('0x' + '68'.repeat(32)).privateKey, owner));
-    const engine = { getAvailableBalance: () => '0', setLeverage: () => {}, placeOrder: vi.fn(), onPriceUpdate: () => {} } as unknown as PaperEngine;
-    render(<OrderPanel engine={engine} />);
-
-    act(() => useTradeSetupStore.getState().requestExecute(SETUP.id));
-
-    expect(await screen.findByText(/2 TPs run on paper only/)).toBeInTheDocument();
-    expect(net.exchangeCalls()).toHaveLength(0);
-    expect(useTradeSetupStore.getState().activeSetups).toHaveLength(1);
-    act(() => useWalletStore.getState().disconnect());
-  });
-
   it('paper: an error is scrolled into view', () => {
     useSettingsStore.setState({ mode: 'paper' });
     const placeOrder = vi.fn().mockReturnValue({ success: false, error: 'Insufficient margin' });
@@ -179,15 +160,15 @@ describe('chart trade box Execute', () => {
     }
   };
 
-  function liveSetup(setup: TradeSetup, key: string) {
-    useSettingsStore.setState({ mode: 'live', riskUsdc: '20', leverage: 10 });
+  function liveSetup(setup: TradeSetup, key: string, status: () => unknown = () => ({ resting: { oid: 9 } }), riskUsdc = '20') {
+    useSettingsStore.setState({ mode: 'live', riskUsdc, leverage: 10 });
     useMarketStore.setState({ allMids: { BTC: '80922' } });
     useTradeSetupStore.setState({ activeSetups: [setup] });
     useLiveAccountStore.getState().reset();
     const net = stubHyperliquidFetch({
       info: unifiedAccount,
       exchange: b => (b.action.type === 'order'
-        ? { status: 'ok', response: { type: 'order', data: { statuses: [{ resting: { oid: 9 } }] } } }
+        ? { status: 'ok', response: { type: 'order', data: { statuses: [status()] } } }
         : { status: 'ok', response: { type: 'default' } }),
     });
     const owner = new Wallet('0x' + key.repeat(32)).address;
@@ -221,6 +202,55 @@ describe('chart trade box Execute', () => {
     expect(await screen.findByText(/Position too large: .* caps at 40x .* Widen the stop or lower risk\./)).toBeInTheDocument();
     expect(net.exchangeCalls()).toHaveLength(0);
     expect(useSettingsStore.getState().leverage).toBe(10);
+    expect(useTradeSetupStore.getState().activeSetups).toHaveLength(1);
+    act(() => useWalletStore.getState().disconnect());
+  });
+
+  const SPLIT: TradeSetup = {
+    ...SETUP, id: 'split', entryPrice: 80922, slPrice: 80873, tpPrice: 81100,
+    tps: [{ id: 'a', price: 81100, pct: 60 }, { id: 'b', price: 81300, pct: 40 }],
+  };
+  const orderCalls = (net: ReturnType<typeof liveSetup>) => net.exchangeCalls().filter(c => c.action.type === 'order');
+
+  it('live: several TPs send one entry + TP + SL bracket per TP, shares adding up to the whole size', async () => {
+    const net = liveSetup(SPLIT, 'a3');
+    await waitFor(() => expect(useTradeSetupStore.getState().executeOutcome?.message).toBe('TP1: resting #9 | TP2: resting #9'));
+    const actions = orderCalls(net).map(c => c.action);
+    expect(actions).toHaveLength(2);
+    expect(actions.map(a => a.grouping)).toEqual(['normalTpsl', 'normalTpsl']);
+    // 0.40816 BTC in all: 60% rounded down to the lot, the rest on the last TP.
+    expect(actions.map(a => a.orders.map((o: any) => o.s))).toEqual([Array(3).fill('0.24489'), Array(3).fill('0.16327')]);
+    expect(actions.map(a => a.orders[1].t.trigger)).toMatchObject([{ tpsl: 'tp', triggerPx: '81100' }, { tpsl: 'tp', triggerPx: '81300' }]);
+    for (const a of actions) {
+      expect(a.orders[0]).toMatchObject({ b: true, p: '80922', r: false });
+      expect(a.orders[2]).toMatchObject({ b: false, r: true, t: { trigger: { tpsl: 'sl', triggerPx: '80873' } } });
+    }
+    expect(useTradeSetupStore.getState().activeSetups).toHaveLength(0);
+    act(() => useWalletStore.getState().disconnect());
+  });
+
+  it('live: when the second bracket is rejected, it says so and drops the setup so it cannot be sent twice', async () => {
+    let n = 0;
+    const net = liveSetup(SPLIT, 'a4', () => (++n === 1 ? { resting: { oid: 9 } } : { error: 'Insufficient margin' }));
+    expect(await screen.findByText(/Only 1 of 2 entries placed.*TP2: rejected: Insufficient margin/)).toBeInTheDocument();
+    expect(orderCalls(net)).toHaveLength(2);
+    expect(useTradeSetupStore.getState().activeSetups).toHaveLength(0);
+    act(() => useWalletStore.getState().disconnect());
+  });
+
+  it('live: when the first bracket is rejected, nothing more is sent and the setup stays', async () => {
+    const net = liveSetup(SPLIT, 'a5', () => ({ error: 'Insufficient margin' }));
+    expect(await screen.findByText(/^TP1: rejected: Insufficient margin$/)).toBeInTheDocument();
+    expect(orderCalls(net)).toHaveLength(1);
+    expect(useTradeSetupStore.getState().activeSetups).toHaveLength(1);
+    act(() => useWalletStore.getState().disconnect());
+  });
+
+  it('live: a TP share under the exchange minimum stops the whole setup before anything is sent', async () => {
+    // $0.02 risk over $49: 0.00040 BTC, ~$33; 10% of that is under $10.
+    const net = liveSetup({ ...SPLIT, tps: [{ id: 'a', price: 81100, pct: 90 }, { id: 'b', price: 81300, pct: 10 }] }, 'a6', undefined, '0.02');
+    expect(await screen.findByText(/^TP2: Order value .* minimum$/)).toBeInTheDocument();
+    expect(orderCalls(net)).toHaveLength(0);
     expect(useTradeSetupStore.getState().activeSetups).toHaveLength(1);
     act(() => useWalletStore.getState().disconnect());
   });

@@ -7,7 +7,7 @@ import { useTradeSetupStore, recalc, tpLegSizes } from '../../store/useTradeSetu
 import type { PaperEngine } from '../../engine/paper/PaperEngine.ts';
 import type { OrderType, Side } from '../../types/order.ts';
 import { useWalletStore } from '../../store/useWalletStore.ts';
-import { prepareOrder, submitPrepared, ensureSynced, type LiveOrderInput, type PreparedOrder } from '../../services/hl/liveTrader.ts';
+import { prepareOrder, submitPrepared, placeLiveSplit, ensureSynced, type LiveOrderInput, type PreparedOrder } from '../../services/hl/liveTrader.ts';
 import { fitLeverage, fitLiveLeverage } from '../../services/hl/leverageFit.ts';
 import { LiveOrderConfirm } from './LiveOrderConfirm.tsx';
 import { AiOverlayPanel } from './AiOverlayPanel.tsx';
@@ -116,7 +116,7 @@ export function OrderPanel({ engine }: Props) {
   };
 
   /** Setup Execute in live mode: no confirm card, the order goes straight to the exchange. */
-  const executeLive = async (input: LiveOrderInput, setupId: string) => {
+  const executeLive = async (input: LiveOrderInput, setupId: string, tps: { price: number; pct: number }[]) => {
     setError(null);
     setSuccess(null);
     if (tradingStatus !== 'ready') {
@@ -133,6 +133,13 @@ export function OrderPanel({ engine }: Props) {
       });
       if (!fit.ok) { failSetup(fit.error); return; }
       if (fit.bumped) setLeverage(fit.leverage);
+      if (tps.length > 1) {
+        const r = await placeLiveSplit({ ...input, leverage: fit.leverage }, tps);
+        // Once any entry is on the exchange the setup goes, so a second Execute can't double it.
+        if (r.placed > 0) removeSetup(setupId);
+        if (r.ok) { setSuccess(r.message); setExecuteOutcome(true, r.message); } else failSetup(r.message);
+        return;
+      }
       const r = await submitPrepared(await prepareOrder({ ...input, leverage: fit.leverage }));
       if (r.ok) { removeSetup(setupId); setSuccess(r.message); setExecuteOutcome(true, r.message); } else failSetup(r.message);
     } catch (e) {
@@ -181,16 +188,10 @@ export function OrderPanel({ engine }: Props) {
     // toward the asset's cap so the trade fits rather than failing outright
     // (live: in executeLive, against the exchange account's free margin).
     if (isLive) {
-      if (setup.tps.length > 1) {
-        // Hyperliquid's docs call the order-attached TP/SL group one-cancels-other and don't say the SL
-        // survives a partial TP fill, so split TPs are not sent live until that is checked on the exchange.
-        failSetup(`${setup.tps.length} TPs run on paper only for now; remove the extra TPs to execute live`);
-        return;
-      }
       void executeLive({
         coin: setupAsset, side: setup.side, size: assetSize, kind: 'limit', price: setup.entryPrice,
         tp: setup.tpPrice, sl: setup.slPrice, leverage,
-      }, id);
+      }, id, setup.tps);
       return;
     }
 
