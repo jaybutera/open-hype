@@ -7,6 +7,7 @@ import {
   cancelLiveOrders, closeLivePosition, placeLivePositionTrigger, type LiveResult,
 } from '../../services/hl/liveTrader.ts';
 import { ChaseButton } from './ChaseButton.tsx';
+import { ORDERS_SECTION_STYLE, POSITIONS_SECTION_STYLE, POSITION_TABLE_STYLE, PositionCols, pxDecimals } from './positionColumns.tsx';
 import { useRemembered } from '../../hooks/useRemembered.ts';
 import { isLiveLimitTp } from '../../services/tpOrder.ts';
 
@@ -25,15 +26,20 @@ function TriggerInput({ pos, run }: { pos: LivePosition; run: (f: () => Promise<
     run(() => placeLivePositionTrigger(pos.coin, tpsl, v));
     clear();
   };
-  const input = { width: 70, padding: '3px 6px', fontSize: 11, background: '#1a1f2e', border: '1px solid #2a2f3e', borderRadius: 0, outline: 'none' };
+  const pair = { display: 'inline-flex', gap: 4, alignItems: 'center' };
+  const input = { width: 62, boxSizing: 'border-box' as const, padding: '3px 6px', fontSize: 11, background: '#1a1f2e', border: '1px solid #2a2f3e', borderRadius: 0, outline: 'none' };
   return (
-    <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+      <span style={pair}>
       <input value={tp} onChange={e => setTp(e.target.value)} placeholder="TP" style={{ ...input, color: 'var(--up)' }}
         onKeyDown={e => e.key === 'Enter' && send('tp', tp, () => setTp(''))} />
       <button className="btn-tp-set" onClick={() => send('tp', tp, () => setTp(''))} style={{ padding: '3px 6px' }}>Set</button>
+      </span>
+      <span style={pair}>
       <input value={sl} onChange={e => setSl(e.target.value)} placeholder="SL" style={{ ...input, color: 'var(--down)' }}
         onKeyDown={e => e.key === 'Enter' && send('sl', sl, () => setSl(''))} />
       <button className="btn-sl-set" onClick={() => send('sl', sl, () => setSl(''))} style={{ padding: '3px 6px' }}>Set</button>
+      </span>
     </div>
   );
 }
@@ -225,12 +231,13 @@ export function LivePositionTable() {
       {tab === 'balances' && <Balances />}
 
       {tab === 'positions' && <div style={{ display: 'flex' }}>
-        <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={POSITIONS_SECTION_STYLE}>
           <div style={{ padding: '8px 16px', fontWeight: 600, borderBottom: '1px solid #1a1f2e' }}>Positions</div>
           {positions.length === 0 ? (
             <div style={{ padding: '20px 16px', color: '#555', textAlign: 'center' }}>No open positions</div>
           ) : (
-            <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+            <table style={POSITION_TABLE_STYLE}>
+              <PositionCols liq />
               <thead>
                 <tr style={{ color: '#8a8f98', fontSize: 11 }}>
                   <th style={{ ...th, textAlign: 'left', paddingLeft: 16 }}>Asset</th>
@@ -242,6 +249,8 @@ export function LivePositionTable() {
               <tbody>
                 {positions.map(pos => {
                   const isLong = pos.szi > 0;
+                  const px = (v: string | number | null | undefined) =>
+                    v == null ? '-' : Number(v).toFixed(pxDecimals(Number(pos.entryPx)));
                   return (
                     <tr key={pos.coin} style={{ borderBottom: '1px solid #1a1f2e' }}>
                       <td style={{ ...td, textAlign: 'left', paddingLeft: 16 }}>
@@ -249,10 +258,10 @@ export function LivePositionTable() {
                         <div style={{ fontSize: 10, color: '#555' }}>{pos.leverage.value}x {pos.leverage.type}</div>
                       </td>
                       <td style={td}>{Math.abs(pos.szi)}<div style={{ fontSize: 10, color: '#555' }}>${fmt(pos.positionValue, 0)}</div></td>
-                      <td style={td}>{pos.entryPx}</td>
-                      <td style={td}>{allMids[pos.coin] ?? '-'}</td>
+                      <td style={td}>{px(pos.entryPx)}</td>
+                      <td style={td}>{px(allMids[pos.coin])}</td>
                       <td style={{ ...td, color: pos.unrealizedPnl >= 0 ? 'var(--up)' : 'var(--down)', fontWeight: 600 }}>${fmt(pos.unrealizedPnl)}</td>
-                      <td style={td}>{pos.liquidationPx ?? '-'}</td>
+                      <td style={td}>{px(pos.liquidationPx)}</td>
                       <td style={{ padding: 8 }}>{tradingReady && <TriggerInput pos={pos} run={run} />}</td>
                       <td style={{ ...td, paddingRight: 16, whiteSpace: 'nowrap' }}>
                         <ChaseButton
@@ -276,7 +285,7 @@ export function LivePositionTable() {
           )}
         </div>
 
-        <div style={{ flex: 1, minWidth: 0, borderLeft: '1px solid #1a1f2e' }}>
+        <div style={ORDERS_SECTION_STYLE}>
           <div style={{ padding: '8px 16px', fontWeight: 600, borderBottom: '1px solid #1a1f2e', display: 'flex', justifyContent: 'space-between' }}>
             <span>Open Orders</span>
             {openOrders.length > 0 && tradingReady && (
