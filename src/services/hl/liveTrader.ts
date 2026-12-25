@@ -252,6 +252,51 @@ export async function placeLiveOrder(input: LiveOrderInput): Promise<LiveResult>
 }
 
 /**
+ * Entry with several TPs: one entry + TP + SL bracket per TP, each on its share of the size.
+ * Hyperliquid does not document what one TP filling does to the shared SL of an order-attached group,
+ * so every share carries its own SL and a TP fill only ever ends its own bracket.
+ * All brackets are validated before the first is sent, and sending stops at the first failure.
+ * `placed` counts the brackets whose entry the exchange took, so a caller never resends those.
+ */
+export async function placeLiveSplit(
+  input: Omit<LiveOrderInput, 'tp'>, tps: { price: number; pct: number }[],
+): Promise<LiveResult & { placed: number }> {
+  const prepared: PreparedOrder[] = [];
+  try {
+    const { szDecimals } = await resolveAsset(input.coin);
+    const lots = (x: Decimal) => x.toDecimalPlaces(szDecimals, Decimal.ROUND_DOWN);
+    const total = lots(new Decimal(input.size));
+    let left = total;
+    for (const [i, tp] of tps.entries()) {
+      // The last bracket takes what rounding leaves, so the shares add up to the whole size.
+      const size = i === tps.length - 1 ? left : lots(total.mul(tp.pct).div(100));
+      left = left.minus(size);
+      try {
+        if (size.lte(0)) throw new Error('its share of the size rounds to zero');
+        prepared.push(await prepareOrder({ ...input, size, tp: tp.price }));
+      } catch (e) {
+        throw new Error(`TP${i + 1}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+  } catch (e) {
+    return { ok: false, placed: 0, message: e instanceof Error ? e.message : String(e) };
+  }
+
+  const messages: string[] = [];
+  for (const [i, p] of prepared.entries()) {
+    const r = await submitPrepared(p);
+    messages.push(`TP${i + 1}: ${r.message}`);
+    if (!r.ok) {
+      const entry = r.statuses?.[0];
+      const placed = i + (entry && entry.kind !== 'error' ? 1 : 0);
+      const head = placed ? `Only ${placed} of ${prepared.length} entries placed, check your orders. ` : '';
+      return { ok: false, placed, message: head + messages.join(' | ') };
+    }
+  }
+  return { ok: true, placed: prepared.length, message: messages.join(' | ') };
+}
+
+/**
  * TP or SL for the whole open position. With maker TP on, a TP is a resting reduce-only limit at the
  * TP (on the book now, so it pays maker); otherwise, and for an SL, a reduce-only market trigger.
  */
