@@ -26,7 +26,7 @@ afterEach(() => vi.unstubAllGlobals());
 async function write(text: string) {
   const user = userEvent.setup();
   render(<JournalCapture />);
-  await user.click(screen.getByTitle('Quick journal note'));
+  await user.click(screen.getByLabelText('Quick journal note'));
   await user.type(screen.getByPlaceholderText('What are you thinking?'), text);
   await user.click(screen.getByText('Save'));
 }
@@ -46,4 +46,17 @@ it('keeps the text and says so when saving fails', async () => {
   await write('do not lose me');
   await waitFor(() => expect(screen.getByText('Not saved: disk full')).toBeInTheDocument());
   expect(screen.getByDisplayValue('do not lose me')).toBeInTheDocument();
+});
+
+it('N opens the note box, but not while typing in a field', async () => {
+  const user = userEvent.setup();
+  render(<><input aria-label="price" /><JournalCapture /></>);
+  await user.type(screen.getByLabelText('price'), 'n');
+  expect(screen.queryByPlaceholderText('What are you thinking?')).toBeNull();
+  await user.click(document.body);
+  await user.keyboard('n');
+  expect(screen.getByPlaceholderText('What are you thinking?')).toHaveFocus();
+  expect(screen.getByPlaceholderText('What are you thinking?')).toHaveValue('');
+  await user.keyboard('{Escape}');
+  expect(screen.queryByPlaceholderText('What are you thinking?')).toBeNull();
 });

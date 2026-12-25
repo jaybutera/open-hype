@@ -5,7 +5,6 @@ import { OrderPanel } from '../trading/OrderPanel.tsx';
 import { PositionTable } from '../positions/PositionTable.tsx';
 import { LivePositionTable } from '../positions/LivePositionTable.tsx';
 import { useSettingsStore } from '../../store/useSettingsStore.ts';
-import { JournalCapture } from '../journal/JournalCapture.tsx';
 import { ReplayControls } from '../replay/ReplayControls.tsx';
 import { ResizableBottom } from './ResizableBottom.tsx';
 import { CollapsibleSide } from './CollapsibleSide.tsx';
@@ -54,8 +53,6 @@ export function AppLayout({ engine }: Props) {
       <ResizableBottom>
         {mode === 'live' ? <LivePositionTable /> : <PositionTable engine={engine} />}
       </ResizableBottom>
-
-      <JournalCapture />
     </div>
   );
 }

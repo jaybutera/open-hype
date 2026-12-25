@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useJournalStore } from '../../store/useJournalStore.ts';
 
 /**
- * Floating "quick note" button and popover on the trading view. There is nothing
+ * The pen on the right end of the header's Journal button, and the note box that drops from it. There is nothing
  * to choose: the note carries its time, chart, account and open positions, and
  * the journal page works out where it shows.
  */
@@ -19,6 +19,18 @@ export function JournalCapture() {
   useEffect(() => {
     if (open) textareaRef.current?.focus();
   }, [open]);
+
+  // N opens the note from the keyboard, unless the key is going into a field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key.toLowerCase() !== 'n' || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest('input, textarea, select'))) return;
+      e.preventDefault();
+      setOpen(true);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const save = async () => {
     if (saving) return;
@@ -42,10 +54,10 @@ export function JournalCapture() {
   };
 
   return (
-    <div style={{ position: 'fixed', right: 20, bottom: 20, zIndex: 300 }}>
+    <div style={{ position: 'relative' }}>
       {open && (
         <div style={{
-          position: 'absolute', right: 0, bottom: 52, width: 300,
+          position: 'absolute', left: 0, top: 'calc(100% + 6px)', width: 300, zIndex: 300,
           background: '#141820', border: '1px solid #2a2f3e',
           boxShadow: '0 6px 24px rgba(0,0,0,0.5)', padding: 12,
         }}>
@@ -90,16 +102,17 @@ export function JournalCapture() {
       )}
       <button
         onClick={() => setOpen(v => !v)}
-        title="Quick journal note"
+        title="Quick journal note (N)"
+        aria-label="Quick journal note"
+        aria-expanded={open}
         style={{
-          width: 44, height: 44, borderRadius: '50%',
-          background: open ? '#2a2f3e' : '#3861fb', color: '#fff',
-          border: 'none', cursor: 'pointer', fontSize: 20, fontWeight: 700,
-          boxShadow: '0 4px 14px rgba(0,0,0,0.4)',
+          width: 26, height: '100%', padding: 0,
+          background: open ? '#2a2f3e' : 'transparent', color: open ? '#fff' : '#8a8f98',
+          border: '1px solid #2a2f3e', borderRadius: 0, cursor: 'pointer', fontSize: 13, lineHeight: 1,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}
       >
-        {open ? '×' : '✎'}
+        ✎
       </button>
     </div>
   );
