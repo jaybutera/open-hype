@@ -7,6 +7,7 @@ import { LiveAccountSelector } from '../account/LiveAccountSelector.tsx';
 import { SettingsMenu } from '../common/SettingsMenu.tsx';
 import { useLiveAccountStore } from '../../store/useLiveAccountStore.ts';
 import { useWalletStore } from '../../store/useWalletStore.ts';
+import { JournalCapture } from '../journal/JournalCapture.tsx';
 import { Logo } from './Logo.tsx';
 import { useSettingsStore } from '../../store/useSettingsStore.ts';
 import { useAccountStore } from '../../store/useAccountStore.ts';
@@ -81,17 +82,21 @@ export function Header() {
         Options
       </a>}
 
-      <a
-        href="#/journal"
-        style={{
-          fontSize: 12, fontWeight: 600, color: '#8a8f98',
-          textDecoration: 'none', padding: '4px 10px',
-          background: 'transparent', border: '1px solid #2a2f3e',
-          borderRadius: 0, flexShrink: 0,
-        }}
-      >
-        Journal
-      </a>
+      {/* Split button: the label opens the journal page, the pen writes a note here. */}
+      <div style={{ display: 'flex', flexShrink: 0 }}>
+        <a
+          href="#/journal"
+          style={{
+            fontSize: 12, fontWeight: 600, color: '#8a8f98',
+            textDecoration: 'none', padding: '4px 10px',
+            background: 'transparent', border: '1px solid #2a2f3e', borderRight: 'none',
+            borderRadius: 0, flexShrink: 0,
+          }}
+        >
+          Journal
+        </a>
+        <JournalCapture />
+      </div>
 
       <button
         onClick={toggleSplitView}

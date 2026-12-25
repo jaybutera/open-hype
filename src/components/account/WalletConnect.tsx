@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useWalletStore } from '../../store/useWalletStore.ts';
 import { listWallets, requestWalletAnnouncements, type WalletOption } from '../../services/wallet/eip1193.ts';
-import { NETWORK } from '../../services/hl/network.ts';
 
 const inputStyle = {
   padding: '6px 10px', fontSize: 12, background: '#1a1f2e',
@@ -99,20 +98,9 @@ export function WalletConnect() {
   const disconnect = useWalletStore(s => s.disconnect);
   const [open, setOpen] = useState(false);
 
-  const netBadge = (
-    <span data-testid="network-badge" style={{
-      fontSize: 10, fontWeight: 700, padding: '2px 6px',
-      color: NETWORK === 'mainnet' ? 'var(--down)' : '#f0b90b',
-      border: `1px solid ${NETWORK === 'mainnet' ? 'var(--down)' : '#f0b90b'}`,
-    }}>
-      {NETWORK.toUpperCase()}
-    </span>
-  );
-
   if (status !== 'connected' || !address) {
     return (
       <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8 }}>
-        {netBadge}
         <button
           className="btn-primary"
           disabled={status === 'connecting'}
@@ -129,7 +117,6 @@ export function WalletConnect() {
 
   return (
     <div style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: 8 }}>
-      {netBadge}
       <span data-testid="wallet-address" title={`${address} via ${walletName ?? source}`} style={{ fontSize: 12, color: '#8a8f98' }}>
         {short(address)}
       </span>

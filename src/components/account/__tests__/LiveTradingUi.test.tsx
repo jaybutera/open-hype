@@ -31,7 +31,6 @@ describe('WalletConnect', () => {
   it('connect → enable trading → disconnect', async () => {
     const net = stubHyperliquidFetch({ exchange: () => ({ status: 'ok', response: { type: 'default' } }) });
     render(<WalletConnect />);
-    expect(screen.getByTestId('network-badge')).toHaveTextContent('MAINNET');
 
     fireEvent.click(screen.getByText('Connect wallet'));
     fireEvent.click(await screen.findByText('Browser wallet'));
