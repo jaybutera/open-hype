@@ -29,7 +29,7 @@ function optionSideColor(kind: LedgerKind | undefined, side: 'buy' | 'sell'): st
   return side === 'buy' ? 'var(--up)' : 'var(--down)';
 }
 
-/** True when the amount displays as 0.00, e.g. a day with only opening fills. */
+/** True when the amount displays as 0.00, e.g. a day with only option opens, which carry no fee. */
 function isFlat(n: number): boolean {
   return Math.abs(n) < 0.005;
 }
@@ -66,9 +66,15 @@ function premiumLabel(lifecycle: SpreadFillGroup['lifecycle'], netPremium: numbe
 
 interface DayData {
   date: string; // YYYY-MM-DD
+  /** Realized PnL after fees, opening fees included. */
   pnl: number;
   fees: number;
   trades: LedgerEntry[];
+}
+
+/** A fill's realizedPnl is before fees, on paper and live. */
+function netPnl(fill: LedgerEntry): number {
+  return parseFloat(fill.realizedPnl) - parseFloat(fill.fee);
 }
 
 function groupFillsByDay(fills: LedgerEntry[]): Map<string, DayData> {
@@ -76,7 +82,7 @@ function groupFillsByDay(fills: LedgerEntry[]): Map<string, DayData> {
   for (const fill of fills) {
     const date = new Date(fill.timestamp).toLocaleDateString('en-CA'); // YYYY-MM-DD
     const existing = map.get(date);
-    const pnl = parseFloat(fill.realizedPnl);
+    const pnl = netPnl(fill);
     const fee = parseFloat(fill.fee);
     if (existing) {
       existing.pnl += pnl;
@@ -261,7 +267,7 @@ export function PnlCalendar() {
         borderBottom: '1px solid #1a1f2e', fontSize: 13,
       }}>
         <span>
-          Monthly PnL:{' '}
+          Monthly net PnL:{' '}
           <b style={{ color: pnlColor(monthTotals.pnl) }}>
             ${monthTotals.pnl.toFixed(2)}
           </b>
@@ -380,7 +386,7 @@ export function PnlCalendar() {
                 fontWeight: 700, fontSize: 14,
                 color: pnlColor(selectedData.pnl),
               }}>
-                PnL: {fmtPnl(selectedData.pnl, '$')}
+                Net PnL: {fmtPnl(selectedData.pnl, '$')}
               </span>
             </div>
             <table style={{ width: '100%', borderCollapse: 'collapse' }}>
@@ -392,14 +398,14 @@ export function PnlCalendar() {
                   <th style={{ textAlign: 'right', padding: '6px 8px' }}>Price</th>
                   <th style={{ textAlign: 'right', padding: '6px 8px' }}>Size</th>
                   <th style={{ textAlign: 'right', padding: '6px 8px' }}>Fee</th>
-                  <th style={{ textAlign: 'right', padding: '6px 16px' }}>PnL</th>
+                  <th style={{ textAlign: 'right', padding: '6px 16px' }}>Net PnL</th>
                 </tr>
               </thead>
               <tbody>
                 {groupFillsForDay(selectedData.trades).map((item, groupIdx) => {
                   if (item.kind === 'single') {
                     const fill = item.fill;
-                    const pnl = parseFloat(fill.realizedPnl);
+                    const pnl = netPnl(fill);
                     const isOption = isOptionKind(fill.kind);
                     const assetLabel = isOption ? formatContractLabel(fill.coin) : fill.coin;
                     const sideLabel = isOption
@@ -446,7 +452,7 @@ export function PnlCalendar() {
                           color: pnlColor(pnl),
                           fontWeight: 600,
                         }}>
-                          {pnl !== 0 ? `$${pnl.toFixed(2)}` : '-'}
+                          {!isFlat(pnl) ? `$${pnl.toFixed(2)}` : '-'}
                         </td>
                       </tr>
                     );
