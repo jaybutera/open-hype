@@ -85,10 +85,39 @@ describe('prepareOrder builds valid exchange wires', () => {
     expect(p.wires[0]).toMatchObject({ a: 110001, s: '0.123', p: '250.12' });
   });
 
+  it('reloads the asset list when it is missing, and says so when the reload fails', async () => {
+    const original = useMarketStore.getState().loadMeta;
+    try {
+      const loadMeta = vi.fn(async () => { useMarketStore.setState({ meta: META as unknown as Meta }); });
+      useMarketStore.setState({ meta: null, loadMeta });
+      const p = await prepareOrder({ coin: 'BTC', side: 'buy', size: '0.001', kind: 'limit', price: 60000 });
+      expect(p.asset.assetId).toBe(0);
+      expect(loadMeta).toHaveBeenCalledTimes(1);
+
+      useMarketStore.setState({ meta: null, loadMeta: async () => { throw new Error('info 429'); } });
+      await expect(prepareOrder({ coin: 'BTC', side: 'buy', size: '0.001', kind: 'limit', price: 60000 })).rejects.toThrow(/Could not load .*asset list/);
+    } finally {
+      useMarketStore.setState({ loadMeta: original });
+    }
+  });
+
+  it('a failed xyz fetch leaves the xyz list as it was', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      if (JSON.parse(String(init.body)).dex === 'xyz') return new Response('rate limited', { status: 429 });
+      return new Response(JSON.stringify([META, []]), { status: 200 });
+    }));
+    useMarketStore.setState({ xyzMeta: null });
+    await useMarketStore.getState().loadMeta();
+    expect(useMarketStore.getState().xyzMeta).toBeNull();
+    expect(useMarketStore.getState().meta).toEqual(META);
+  });
+
   it('rejects before signing: below $10, TP/SL on wrong side, unknown or delisted asset, no price', async () => {
     await expect(prepareOrder({ coin: 'BTC', side: 'buy', size: '0.0001', kind: 'limit', price: 60000 })).rejects.toThrow(/below .*\$10 minimum/);
     await expect(prepareOrder({ coin: 'BTC', side: 'buy', size: '0.001', kind: 'limit', price: 60000, tp: 59000 })).rejects.toThrow(/TP .* wrong side/);
     await expect(prepareOrder({ coin: 'BTC', side: 'sell', size: '0.001', kind: 'limit', price: 60000, sl: 59000 })).rejects.toThrow(/SL .* wrong side/);
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) =>
+      new Response(JSON.stringify([JSON.parse(String(init.body)).dex === 'xyz' ? XYZ_META : META, []]), { status: 200 })));
     await expect(prepareOrder({ coin: 'NOPE', side: 'buy', size: 1, kind: 'market' })).rejects.toThrow(/not tradable/);
     await expect(prepareOrder({ coin: 'HPOS', side: 'buy', size: 100, kind: 'limit', price: 1 })).rejects.toThrow(/delisted/);
     await expect(prepareOrder({ coin: 'BTC', side: 'buy', size: '0.001', kind: 'limit' })).rejects.toThrow(/Limit price required/);

@@ -205,10 +205,9 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   loadMeta: async () => {
     const [perpResults, xyzResults] = await Promise.all([
       fetchMetaAndAssetCtxs(),
-      fetchMetaAndAssetCtxs('xyz').catch(() => [{ universe: [] }, []] as [Meta, AssetCtx[]]),
+      fetchMetaAndAssetCtxs('xyz').catch(() => null),
     ]);
     const [meta, assetCtxs] = perpResults;
-    const [xyzMeta, xyzAssetCtxs] = xyzResults;
     set((s) => {
       const next = { ...s.panes };
       for (const id of ['primary', 'secondary'] as PaneId[]) {
@@ -217,7 +216,9 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         const idx = meta.universe.findIndex(a => a.name === pane.asset);
         next[id] = { ...pane, assetIndex: idx >= 0 ? idx : 0 };
       }
-      return { meta, assetCtxs, xyzMeta, xyzAssetCtxs, panes: next };
+      // A failed xyz fetch keeps what was there: null still means "not loaded", so callers can retry.
+      const xyz = xyzResults ? { xyzMeta: xyzResults[0], xyzAssetCtxs: xyzResults[1] } : {};
+      return { meta, assetCtxs, ...xyz, panes: next };
     });
   },
 
