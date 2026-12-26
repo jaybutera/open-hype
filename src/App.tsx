@@ -67,9 +67,21 @@ function AppInner() {
   useEffect(() => startJournalSync(), []);
 
   useEffect(() => {
-    const init = async () => {
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Orders, leverage limits and the asset list all need the metadata, so a failed load retries until it is in.
+    const loadMeta = async () => {
       try {
         await useMarketStore.getState().loadMeta();
+      } catch (e) {
+        console.error('Asset list failed to load:', e);
+      }
+      const { meta, xyzMeta } = useMarketStore.getState();
+      if (!stopped && (!meta || !xyzMeta)) timer = setTimeout(() => void loadMeta(), 5000);
+    };
+    const init = async () => {
+      await loadMeta();
+      try {
         await useMarketStore.getState().loadAllMids();
         await useMarketStore.getState().loadCandles();
       } catch (e) {
@@ -78,6 +90,7 @@ function AppInner() {
       setReady(true);
     };
     init();
+    return () => { stopped = true; clearTimeout(timer); };
   }, []);
 
   if (!ready) {

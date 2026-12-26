@@ -65,9 +65,21 @@ function perpDexs() {
 }
 
 export async function resolveAsset(coin: string): Promise<AssetInfo> {
-  const { meta, xyzMeta } = useMarketStore.getState();
-  const index = buildAssetIndex(meta, [{ dex: 'xyz', meta: xyzMeta }], coin.includes(':') ? await perpDexs() : []);
-  const a = index.get(coin);
+  const dexs = coin.includes(':') ? await perpDexs() : [];
+  const find = () => {
+    const { meta, xyzMeta } = useMarketStore.getState();
+    return buildAssetIndex(meta, [{ dex: 'xyz', meta: xyzMeta }], dexs).get(coin);
+  };
+  let a = find();
+  if (!a) {
+    // The list may have failed to load at startup, or the coin was listed since: fetch it again before refusing.
+    const loaded = await useMarketStore.getState().loadMeta().then(() => true, () => false);
+    a = find();
+    const { meta, xyzMeta } = useMarketStore.getState();
+    if (!a && (!loaded || !(coin.startsWith('xyz:') ? xyzMeta : meta))) {
+      throw new Error(`Could not load Hyperliquid's asset list to look up ${coin}. Try again.`);
+    }
+  }
   if (!a) throw new Error(`${coin} is not tradable on Hyperliquid ${NETWORK}`);
   if (a.isDelisted) throw new Error(`${coin} is delisted`);
   return a;
