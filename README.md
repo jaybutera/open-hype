@@ -1,70 +1,133 @@
-# Open Hype
+<div align="center">
 
-A fast, keyboard-driven trading frontend for [Hyperliquid](https://hyperliquid.xyz) with built-in paper trading and chart-based order entry.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+  <img src="docs/images/logo-light.svg" alt="Open Hype" height="84">
+</picture>
 
-![screenshot](screenshot.png)
+**A chart-first trading front end for [Hyperliquid](https://hyperliquid.xyz), with an AI agent that can see your chart.**
 
-## Features
+![Hyperliquid mainnet](https://img.shields.io/badge/Hyperliquid-mainnet-3861fb?style=flat-square) ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?style=flat-square&logo=typescript&logoColor=white) ![React](https://img.shields.io/badge/React-18-149eca?style=flat-square&logo=react&logoColor=white) ![Vite](https://img.shields.io/badge/Vite-6-646cff?style=flat-square&logo=vite&logoColor=white)
 
-- **Paper trading engine** — practice with simulated fills, margin, and PnL tracking before going live
-- **Chart-based trade setups** — shift+click sets a long entry (ctrl+shift+click a short), then two clicks place SL and TP; the order panel and positions dock both collapse out of the way
-- **ICT killzone overlays** — session highlights (Asia, London, NY) with DST-aware timing
-- **Risk-first order panel** — set risk in USD, leverage, TP/SL, and let the UI calculate size
-- **Multi-asset tabs** — quickly switch between BTC, ETH, S&P 500, Gold, Silver, and more
-- **Live trading on Hyperliquid** — connect a browser wallet (MetaMask, Rabby, any EIP-6963 wallet) or an API wallet key, on mainnet
+[Quick start](#quick-start) · [Features](#features) · [AI agent](#ai-agent) · [Live trading](#live-trading) · [Docs](#documentation)
 
-## Live trading
+<img src="docs/images/setup.gif" alt="Setting up a long: risk, entry, stop and target on the chart, then Execute" width="900">
 
-1. Switch the header toggle to **Live**.
-2. **Connect wallet** and choose your wallet. Nothing is signed yet.
-3. **Enable trading** asks your wallet to sign one Hyperliquid `ApproveAgent` message. It authorises a trading key generated in this browser, registered under the agent name `OpenHype` (it replaces only a previous `OpenHype` agent, not your other API wallets). That key can place and cancel orders; it cannot withdraw or transfer funds. It is stored in this browser's localStorage per account and network, and **Disconnect** deletes it.
-4. Every order shows a review card with the exact rounded size, price and payload; nothing is sent until **Confirm & send**.
-5. If the account has sub-accounts, an account selector appears next to the mode toggle. Balances, positions, orders and new trades follow the selected account. Orders for a sub-account are signed by the same trading key with Hyperliquid's `vaultAddress` field set to the sub-account, and the review card names the account.
+</div>
 
-Alternatively, open the connect menu and use **Use an API wallet key** with a key created at app.hyperliquid.xyz/API plus the funded account address. That key is kept in memory only.
+Set your risk in dollars, click an entry, a stop and a target, and the position is sized for you. Open Hype runs on your machine and starts in paper mode, so you can try all of it without a wallet.
 
-Never paste a seed phrase into this or any site.
+## Quick start
 
-Market orders are IOC limit orders capped 5% through the mid. TP/SL are reduce-only market triggers. Orders under $10 notional are rejected before signing (exchange minimum).
-
-## Journal
-
-The pencil button saves a note with its time, chart, account and open positions. The Journal page shows each day as one timeline of notes and trades, live and paper, beside an index of all trades; a trade opens on a chart with the notes written around it and takes further notes. Notes and trades are served at `GET /api/journal` on the dev server and by the `get_journal` MCP tool; see `specs/journal.md`.
-
-## AI chart overlays
-
-Claude Code can read the chart you have open and draw on it. There is no chat panel and no API key in the app: the `hl-chart` MCP server in `scripts/hl-chart-mcp.mjs` (registered in `.mcp.json`) calls two routes on the Vite dev server, `GET /api/ai/view` and `POST /api/ai/overlays`.
-
-1. Run `npm run dev` and open the app in a browser.
-2. Start Claude Code in this repo and approve the `hl-chart` server. Three tools appear: `get_chart_view`, `push_overlays` and `clear_overlays`.
-3. Ask about the chart, e.g. "where is the sweep you mean on this 5m chart?". Claude reads the visible candles (exact UTC and ET times, OHLCV), your position, open orders, fibs and the long/short setups you drew, then pushes named overlay sets such as "OB + sweep", "Entry plan" and "Invalidation".
-4. Each set shows up as a toggle button under the Buy/Sell button. Nothing is drawn until you click one; click again to hide it. Several can be on at once, `×` removes one, and **clear** removes them all.
-
-### Price alerts
-
-Alerts live on the dev server, which watches Hyperliquid directly, so they keep working with the tab closed. Alt+click on the chart arms a cross alert at that price; alt+ctrl+click arms a close alert on the chart's interval. Armed alerts draw as dashed lines and are listed under the AI overlays, where `×` removes one. Claude arms them with the `set_alert` tool and waits on `scripts/hl-alert-wait.mjs <id>` in the background, so the session that set the alert is woken when it fires. Alerts persist in `.hl-alerts.json` (gitignored) across dev server restarts. Perps only (the feed is `allMids` and `candle`).
-
-### Strategy signals
-
-A strategy can run beside the app and report its setups to `POST /api/signals` on the dev server. Each one shows as a card under the Buy/Sell button with its side, asset, timeframe, levels and R; clicking the card draws the entry, stop and target box on the chart together with the context the strategy sent, and moves the pane to that asset when it is not open. **set up** on the card turns it into one of the app's own setups to execute. `scripts/strategy-signals.py` does this for the ict-strategies v3 preset: just after each minute closes it replays live Hyperliquid candles through the backtest engine and posts the plans the strategy holds, each with its swept level, sweep extreme, structure break and entry gap; a plan the strategy kills loses its card on the same cycle. On box it runs as `deploy/hl-signals.service`, controlled with `scripts/signals.sh start|stop|restart|status|logs`; the panel shows a green dot per runner while it reports. The API and the runner are described in `specs/signals.md`.
-
-### Always-on server on box
-
-The dev server (not a build: the AI link and alerts are Vite plugins) runs on the box machine as the systemd user unit in `deploy/hl-frontend.service`, bound to port 3000 and reachable over Tailscale at http://localhost:3000. `.mcp.json` points the MCP server there. To roll out the latest master, run `scripts/deploy-box.sh`: the unit pulls, installs dependencies and restarts.
-
-If the dev server runs on a port other than 3000, set `HL_FRONTEND_URL` for the MCP server, e.g. `HL_FRONTEND_URL=http://localhost:3100` in the `env` of the `hl-chart` entry in `.mcp.json`. The link only exists on the dev server; production builds leave it out.
-
-## Quick Start
+You need Node.js 22.19 or newer.
 
 ```bash
-git clone https://github.com/YOUR_USER/hl-frontend.git
-cd hl-frontend
+git clone https://github.com/jaybutera/open-hype.git
+cd open-hype
 npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` and connect a wallet or switch to Paper mode to start trading.
+Open [localhost:3000](http://localhost:3000). A new browser starts with a $10,000 paper account and live Hyperliquid prices.
 
-## Tech Stack
+## Features
 
-React, TypeScript, Vite, Zustand, [Lightweight Charts](https://github.com/nicehash/lightweight-charts)
+| Feature | What it does |
+|---|---|
+| **Chart setups** | Long and short boxes with size, dollar P&L and R:R. Drag any level to change it. Up to five take-profits split the exit. |
+| **Chase close** | Closes a position with a post-only limit that follows the best price. It market closes the rest after 20 seconds or a 0.03% adverse move; both limits are adjustable. |
+| **Paper trading** | Simulated fills, margin, fees and P&L on live prices, with multiple accounts. |
+| **AI agent** | Claude Code reads the open chart, draws on it, sets alerts and can place trades. |
+| **Price alerts** | Cross or bar-close alerts that keep running on the dev server with the tab closed. |
+| **Strategy signals** | Any process can post setups to a local API. They appear as cards, ready to execute. |
+| **Journal** | Notes matched to trades by time, beside a P&L calendar after fees. |
+| **Chart tools** | Split view, session killzones, fibs, trend lines, volume and 30-second candles. |
+| **Dealer gamma** | GEXBot levels and per-strike profile on the chart. Needs your own GEXBot API key. |
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/journal.png" alt="Trade journal with notes beside trades"></td>
+    <td width="50%"><img src="docs/images/pnl.png" alt="Monthly P&L calendar"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Journal (sample data)</sub></td>
+    <td align="center"><sub>P&L calendar (sample data)</sub></td>
+  </tr>
+</table>
+
+### Chart shortcuts
+
+| Action | Input |
+|---|---|
+| Start a long at the clicked price | <kbd>Shift</kbd> + click |
+| Start a short at the clicked price | <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + click |
+| Add another take-profit | <kbd>Ctrl</kbd> + click during a setup |
+| Alert when price crosses a level | <kbd>Alt</kbd> + click |
+| Alert on a bar close past a level | <kbd>Alt</kbd> + <kbd>Ctrl</kbd> + click |
+| Draw a horizontal line | <kbd>Ctrl</kbd> + click |
+| Write a journal note | <kbd>N</kbd> |
+
+## AI agent
+
+<img src="docs/images/ai-agent.png" alt="An agent's answer beside the chart it is reading, with its levels drawn on the chart">
+
+The `hl-chart` MCP server connects [Claude Code](https://code.claude.com) to the chart open in your browser. The agent gets exact candles, your position, open orders and the setups you drew. Its drawings arrive as buttons, and nothing appears on the chart until you click one.
+
+1. In `.mcp.json`, set `HL_FRONTEND_URL` to `http://localhost:3000`.
+2. Run `npm run dev` and open the app.
+3. Start Claude Code in this folder and approve the `hl-chart` server.
+4. Ask about your chart: *"What do you think of this long? Mark what matters."*
+
+> [!WARNING]
+> The agent can also place, change and close orders. By default the app sends these **without a confirm click, on paper and live**. To approve each one yourself, turn that off in the "Claude trades" panel.
+
+The agent link and alerts run inside the dev server, so they are not part of a production build.
+
+## Live trading
+
+1. Switch the header to **Live** and connect a browser wallet such as MetaMask or Rabby.
+2. Choose **Enable trading** and sign one `ApproveAgent` message. This approves a trading key made in your browser.
+3. Pick a sub-account if you have any. Orders follow the selected account.
+
+You can also connect with an API wallet key from [app.hyperliquid.xyz/API](https://app.hyperliquid.xyz/API). That key is kept in memory only.
+
+**Before you trade real money**
+
+- **Execute on a chart setup sends immediately.** Orders from the order panel show a review card first.
+- The approved key can place and cancel orders. It cannot withdraw or transfer funds.
+- The key is stored in your browser's `localStorage`. **Disconnect** deletes it.
+- Hyperliquid's minimum order is $10. Market orders are capped at 5% through the mid price.
+- The dev server has no login. Do not expose it to the internet.
+- Never paste a seed phrase into this or any other site.
+
+## Configuration
+
+| Variable | Purpose |
+|---|---|
+| `HL_FRONTEND_URL` | Address the MCP server uses to reach the app. Set it in `.mcp.json`. |
+| `GEXBOT_API_KEY` | Turns on the gamma levels. Put it in `.env`. |
+| `REPLAY_DATA_DIR` | Folder of recorded 1-minute parquet files for replay mode. |
+
+## Documentation
+
+- [AI overlays](specs/ai-overlays.md): how the chart link and drawings work
+- [Strategy signals](specs/signals.md): post setups from your own strategy
+- [Journal](specs/journal.md): data model and HTTP API
+- [Options paper trading](specs/options-paper.md)
+- [Bot simulations](specs/sim.md) and [bot rules](bot/README.md)
+- [Always-on server](deploy/README.md): run it under systemd
+
+## Development
+
+```bash
+npm test        # run the test suite
+npm run build   # type-check and build
+```
+
+On Node.js 25 or newer, run the tests with `NODE_OPTIONS=--no-experimental-webstorage npm test`. Node's built-in `localStorage` otherwise replaces the one the tests use.
+
+Built with React, TypeScript, Vite, Zustand and TradingView's [Lightweight Charts](https://github.com/tradingview/lightweight-charts). Issues and pull requests are welcome.
+
+---
+
+<sub>Open Hype is an independent project and is not affiliated with Hyperliquid. Trading perpetual futures can lose you your entire deposit. Nothing here is financial advice.</sub>
