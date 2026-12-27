@@ -2,10 +2,10 @@
 # candles and posts its setups to the dev server's /api/signals (the
 # "Strategy signals" cards in the app's right column).
 #
-# Needs on box: ~/src/ict-strategies (the presets), the engine's v3 branch
+# Needs on the server: ~/src/ict-strategies (the presets), the engine's v3 branch
 # built at ~/src/backtest-engine-v3, and uv.
 #
-# Install (on box):  cp deploy/hl-signals.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now hl-signals
+# Install (on the server):  cp deploy/hl-signals.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now hl-signals
 # Logs:  journalctl --user -u hl-signals -f
 [Unit]
 Description=Strategy signals for Open Hype (ict-strategies v3 on live candles)

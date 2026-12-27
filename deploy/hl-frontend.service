@@ -1,9 +1,9 @@
-# systemd user unit for the always-on dev server on the box machine.
+# systemd user unit for the always-on dev server on a server.
 # The AI chart link and price alerts are Vite dev-server plugins, so the dev
 # server is what runs, not a production build.
 #
-# Install (on box):  cp deploy/hl-frontend.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now hl-frontend
-# Update (from the laptop):  scripts/deploy-box.sh   (pulls master, installs deps, restarts)
+# Install (on the server):  cp deploy/hl-frontend.service ~/.config/systemd/user/ && systemctl --user daemon-reload && systemctl --user enable --now hl-frontend
+# Update (from your machine):  scripts/deploy-box.sh   (pulls master, installs deps, restarts)
 # Logs:  journalctl --user -u hl-frontend -f
 [Unit]
 Description=Open Hype dev server (hl-frontend) with AI overlay and alert routes

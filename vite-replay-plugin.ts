@@ -21,7 +21,7 @@ import { asyncBufferFromFile, parquetReadObjects } from 'hyparquet';
 const DATA_DIR = process.env.REPLAY_DATA_DIR ?? './data';
 const TICK_DIR = join(DATA_DIR, 'ticks');
 /**
- * Sim sessions (specs/sim.md) set SIM_SHIFT_MS to move the recording in time:
+ * Sim sessions set SIM_SHIFT_MS to move the recording in time:
  * every timestamp served is t + shift and every query is read back by
  * subtracting it, so a recorded day can be replayed as today's session.
  */

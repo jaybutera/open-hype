@@ -141,6 +141,6 @@ function yahooProxyPlugin(): Plugin {
 
 export default defineConfig({
   plugins: [react(), yahooProxyPlugin(), replayDataPlugin(), aiOverlayPlugin(), signalsPlugin(), gexPlugin(), bars30Plugin(), journalPlugin()],
-  // allowedHosts: the dev server also runs on the box machine and is opened by name over the LAN/Tailscale.
-  server: { port: 3000, allowedHosts: ['box', 'box.lan', 'server.example.ts.net'] },
+  // ALLOWED_HOSTS: names (comma separated) the dev server may be opened by when it runs on another machine.
+  server: { port: 3000, allowedHosts: (process.env.ALLOWED_HOSTS ?? '').split(',').map(h => h.trim()).filter(Boolean) },
 });

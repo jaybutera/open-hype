@@ -9,9 +9,11 @@
 
 ![Hyperliquid mainnet](https://img.shields.io/badge/Hyperliquid-mainnet-3861fb?style=flat-square) ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?style=flat-square&logo=typescript&logoColor=white) ![React](https://img.shields.io/badge/React-18-149eca?style=flat-square&logo=react&logoColor=white) ![Vite](https://img.shields.io/badge/Vite-6-646cff?style=flat-square&logo=vite&logoColor=white)
 
-[Quick start](#quick-start) · [Features](#features) · [AI agent](#ai-agent) · [Live trading](#live-trading) · [Docs](#documentation)
+[Watch the demo](https://youtu.be/MSLXmAfCTLE) · [Quick start](#quick-start) · [Features](#features) · [AI agent](#ai-agent) · [Live trading](#live-trading) · [Docs](#documentation)
 
-<img src="docs/images/setup.gif" alt="Setting up a long: risk, entry, stop and target on the chart, then Execute" width="900">
+<a href="https://youtu.be/MSLXmAfCTLE"><img src="docs/images/setup.gif" alt="Setting up a long: risk, entry, stop and target on the chart, then Execute" width="900"></a>
+
+<sub>Click to watch the full demo on YouTube</sub>
 
 </div>
 
@@ -73,10 +75,9 @@ Open [localhost:3000](http://localhost:3000). A new browser starts with a $10,00
 
 The `hl-chart` MCP server connects [Claude Code](https://code.claude.com) to the chart open in your browser. The agent gets exact candles, your position, open orders and the setups you drew. Its drawings arrive as buttons, and nothing appears on the chart until you click one.
 
-1. In `.mcp.json`, set `HL_FRONTEND_URL` to `http://localhost:3000`.
-2. Run `npm run dev` and open the app.
-3. Start Claude Code in this folder and approve the `hl-chart` server.
-4. Ask about your chart: *"What do you think of this long? Mark what matters."*
+1. Run `npm run dev` and open the app.
+2. Start Claude Code in this folder and approve the `hl-chart` server.
+3. Ask about your chart: *"What do you think of this long? Mark what matters."*
 
 > [!WARNING]
 > The agent can also place, change and close orders. By default the app sends these **without a confirm click, on paper and live**. To approve each one yourself, turn that off in the "Claude trades" panel.
@@ -104,7 +105,8 @@ You can also connect with an API wallet key from [app.hyperliquid.xyz/API](https
 
 | Variable | Purpose |
 |---|---|
-| `HL_FRONTEND_URL` | Address the MCP server uses to reach the app. Set it in `.mcp.json`. |
+| `HL_FRONTEND_URL` | Address the MCP server uses to reach the app. Defaults to `http://localhost:3000`. |
+| `ALLOWED_HOSTS` | Comma-separated host names the dev server may be opened by, besides localhost and IP addresses. |
 | `GEXBOT_API_KEY` | Turns on the gamma levels. Put it in `.env`. |
 | `REPLAY_DATA_DIR` | Folder of recorded 1-minute parquet files for replay mode. |
 
@@ -114,7 +116,6 @@ You can also connect with an API wallet key from [app.hyperliquid.xyz/API](https
 - [Strategy signals](specs/signals.md): post setups from your own strategy
 - [Journal](specs/journal.md): data model and HTTP API
 - [Options paper trading](specs/options-paper.md)
-- [Bot simulations](specs/sim.md) and [bot rules](bot/README.md)
 - [Always-on server](deploy/README.md): run it under systemd
 
 ## Development

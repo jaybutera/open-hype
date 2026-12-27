@@ -32,7 +32,7 @@ import { TradeDesk, TradeValidationError, describeAction } from './src/services/
  * Trades are signed and sent by the page with the key it holds; this server
  * never sees a key and never calls the exchange.
  *
- * Sim sessions (SIM=1, see specs/sim.md) add:
+ * Sim sessions (SIM=1) add:
  *   POST   /api/sim/start       -> SimParams; the page enters replay at start
  *   GET    /api/sim/clock       -> { active, state, cursor, end, endReason }
  *   POST   /api/sim/idle        -> Stop hook: the agent's turn ended; replay runs until a wait resolves

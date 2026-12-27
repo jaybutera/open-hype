@@ -7,6 +7,9 @@ node_modules
 .hl-alerts*.json
 .hl-journal*.json*
 
+# personal notes for Claude Code
+CLAUDE.local.md
+
 # secrets (GEXBOT_API_KEY)
 .env
 .env.*
