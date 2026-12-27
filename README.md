@@ -129,6 +129,8 @@ On Node.js 25 or newer, run the tests with `NODE_OPTIONS=--no-experimental-webst
 
 Built with React, TypeScript, Vite, Zustand and TradingView's [Lightweight Charts](https://github.com/tradingview/lightweight-charts). Issues and pull requests are welcome.
 
+Released under the [MIT license](LICENSE).
+
 ---
 
 <sub>Open Hype is an independent project and is not affiliated with Hyperliquid. Trading perpetual futures can lose you your entire deposit. Nothing here is financial advice.</sub>
